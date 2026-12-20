@@ -18,15 +18,55 @@ const Token = z.object({
   expires_in: z.number().int().min(60).max(86400),
   scope: z.string().max(1024).optional(),
 });
-const OAuthError = z.object({ error: z.literal("invalid_grant") });
+const OAuthError = z.object({
+  error: z.enum([
+    "invalid_grant",
+    "invalid_request",
+    "invalid_client",
+    "invalid_scope",
+    "invalid_token",
+    "unauthorized_client",
+    "unsupported_grant_type",
+    "temporarily_unavailable",
+    "server_error",
+  ]),
+  error_description: z.unknown().optional(),
+});
 
 type Result =
   | { kind: "refreshed"; grant: Authorization }
-  | { kind: "retry" }
-  | { kind: "reauthorize" };
+  | { kind: "retry"; status: null; reason: "missing_config" | "transport" }
+  | {
+      kind: "retry";
+      status: number;
+      reason: z.infer<typeof OAuthError>["error"] | "rate_limited" | "http_error";
+    }
+  | {
+      kind: "reauthorize";
+      status: number;
+      reason: "invalid_grant" | "invalid_request_token" | "invalid_response" | "missing_scope";
+    };
+
+function failedRefresh(status: number, body: unknown): Result {
+  if (status === 429) return { kind: "retry", status, reason: "rate_limited" };
+  if (status >= 500) return { kind: "retry", status, reason: "server_error" };
+  const error = OAuthError.safeParse(body).data;
+  if (status === 400 && error?.error === "invalid_grant")
+    return { kind: "reauthorize", status, reason: "invalid_grant" };
+  // X は無効なトークンにも invalid_request を返す。他の要求エラーで認可を捨てない (#112)。
+  if (
+    status === 400 &&
+    error?.error === "invalid_request" &&
+    typeof error.error_description === "string" &&
+    /^Value passed for the token was invalid\.?$/.test(error.error_description.trim())
+  )
+    return { kind: "reauthorize", status, reason: "invalid_request_token" };
+  return { kind: "retry", status, reason: error?.error ?? "http_error" };
+}
 
 export async function refreshAuthorization(grant: Authorization, env: Env): Promise<Result> {
-  if (!env.X_OAUTH2_CLIENT_ID || !env.X_OAUTH2_CLIENT_SECRET) return { kind: "retry" };
+  if (!env.X_OAUTH2_CLIENT_ID || !env.X_OAUTH2_CLIENT_SECRET)
+    return { kind: "retry", status: null, reason: "missing_config" };
   const encode = (value: string) => encodeURIComponent(value).replaceAll("%20", "+");
   const response = await fetch("https://api.x.com/2/oauth2/token", {
     method: "POST",
@@ -38,16 +78,17 @@ export async function refreshAuthorization(grant: Authorization, env: Env): Prom
     redirect: "manual",
     signal: AbortSignal.timeout(10_000),
   }).catch(() => undefined);
-  if (!response) return { kind: "retry" };
+  if (!response) return { kind: "retry", status: null, reason: "transport" };
   const body = await readJSON(response);
   await discardBody(response);
-  if (response.status === 400 && OAuthError.safeParse(body).success) return { kind: "reauthorize" };
-  if (response.status !== 200) return { kind: "retry" };
+  const { status } = response;
+  if (status !== 200) return failedRefresh(status, body);
   const parsed = Token.safeParse(body);
   // 成功応答では旧refresh tokenが無効になりうるため、不正な応答の後に旧値を再使用しない。
-  if (!parsed.success) return { kind: "reauthorize" };
+  if (!parsed.success) return { kind: "reauthorize", status, reason: "invalid_response" };
   const scopes = parsed.data.scope?.split(" ") ?? grant.scopes;
-  if (!grant.scopes.every((scope) => scopes.includes(scope))) return { kind: "reauthorize" };
+  if (!grant.scopes.every((scope) => scopes.includes(scope)))
+    return { kind: "reauthorize", status, reason: "missing_scope" };
   return {
     kind: "refreshed",
     grant: {

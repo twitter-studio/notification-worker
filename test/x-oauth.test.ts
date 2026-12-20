@@ -57,21 +57,32 @@ test("refresh uses the fixed token endpoint without redirects and rotates the re
 
 test.each([429, 503, 302])("HTTP %i retains the grant for retry", async (status) => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status }));
-  expect(await refreshAuthorization(grant(), configured())).toEqual({ kind: "retry" });
+  expect(await refreshAuthorization(grant(), configured())).toMatchObject({
+    kind: "retry",
+    status,
+  });
 });
 
 test("invalid_grant requires reauthorization", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(
     Response.json({ error: "invalid_grant" }, { status: 400 }),
   );
-  expect(await refreshAuthorization(grant(), configured())).toEqual({ kind: "reauthorize" });
+  expect(await refreshAuthorization(grant(), configured())).toEqual({
+    kind: "reauthorize",
+    status: 400,
+    reason: "invalid_grant",
+  });
 });
 
 test("a successful response with missing scopes must not reuse an invalidated refresh token", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(
     Response.json({ ...reply(), scope: "users.read" }),
   );
-  expect(await refreshAuthorization(grant(), configured())).toEqual({ kind: "reauthorize" });
+  expect(await refreshAuthorization(grant(), configured())).toEqual({
+    kind: "reauthorize",
+    status: 200,
+    reason: "missing_scope",
+  });
 });
 
 test("the Durable Object persists rotation once and skips an overlapping run", async () => {
@@ -154,4 +165,101 @@ test("a narrower reconnection cannot replace an existing DM authorization", asyn
     expect(store.saveAuthorization(user, grant())).toBe(false);
     expect(store.authorizationScopes(user)).toContain("dm.read");
   });
+});
+
+test.each([
+  ["invalid_grant", "invalid_grant"],
+  ["invalid_request", "invalid_request_token"],
+])(
+  "stops refreshing %s and notifies only the affected account until a new grant is saved",
+  async (error, reason) => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        Response.json(
+          { error, error_description: "Value passed for the token was invalid.", extra: "private" },
+          { status: 400 },
+        ),
+      );
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await runInDurableObject(stub(), async (_, state) => {
+      const route = {
+        recipient: user,
+        routeID: "first",
+        managementHash: "owner",
+        eventTypes: ["mention", "reply"],
+        dmPreviewKey: "preview",
+      };
+      state.storage.kv.put("pairing", {
+        codes: [],
+        routes: [
+          route,
+          { ...route, routeID: "second", managementHash: "second-owner" },
+          { ...route, recipient: "other", routeID: "third", managementHash: "other-owner" },
+        ],
+      });
+      const scopes = [...grant().scopes, "dm.read"];
+      state.storage.kv.put("x_authorizations", { [user]: { ...grant(), scopes } });
+      const store = new PairingStore(state, configured());
+      const original = store.updateRoute("first", "owner", {});
+      await store.refreshAuthorizations();
+      const reopened = new PairingStore(state, configured());
+      await reopened.refreshAuthorizations();
+      expect(state.storage.kv.get("x_authorizations")).toEqual({
+        [user]: { reauthorizationRequired: true, scopes },
+      });
+      expect(reopened.updateRoute("first", "other-owner", {})).toEqual({ kind: "missing" });
+      expect(reopened.updateRoute("third", "other-owner", {})).toEqual(original);
+      expect(reopened.updateRoute("first", "owner", {})).toEqual({
+        kind: "updated",
+        settings: {
+          event_types: ["mention", "reply"],
+          dm_preview: true,
+          reauthorization_required: true,
+        },
+      });
+      expect(reopened.updateRoute("second", "second-owner", { eventTypes: ["mention"] })).toEqual({
+        kind: "updated",
+        settings: { event_types: ["mention"], dm_preview: true, reauthorization_required: true },
+      });
+      expect(reopened.authorizationScopes(user)).toContain("dm.read");
+      expect(reopened.saveAuthorization(user, grant())).toBe(false);
+      expect(reopened.updateRoute("first", "owner", {})).toMatchObject({
+        settings: { reauthorization_required: true },
+      });
+      expect(reopened.saveAuthorization(user, { ...grant(), scopes })).toBe(true);
+      expect(reopened.updateRoute("first", "owner", {})).toEqual(original);
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([
+      [{ event: "x_oauth_reauthorization_required", status: 400, reason }],
+    ]);
+  },
+);
+
+test("an unrelated invalid_request keeps the grant and never logs provider details", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json(
+      { error: "invalid_request", error_description: "private token details" },
+      { status: 400 },
+    ),
+  );
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await runInDurableObject(stub(), async (_, state) => {
+    state.storage.kv.put("pairing", {
+      codes: [],
+      routes: [{ recipient: user, routeID: "first", managementHash: "owner" }],
+    });
+    state.storage.kv.put("x_authorizations", { [user]: grant() });
+    const store = new PairingStore(state, configured());
+    const original = store.updateRoute("first", "owner", {});
+    await store.refreshAuthorizations();
+    expect(store.updateRoute("first", "owner", {})).toEqual(original);
+    expect(state.storage.kv.get("x_authorizations")).toMatchObject({
+      [user]: { refreshToken: grant().refreshToken, failures: 1 },
+    });
+  });
+  expect(log.mock.calls).toEqual([
+    [{ event: "x_oauth_refresh_failed", status: 400, reason: "invalid_request" }],
+  ]);
 });
