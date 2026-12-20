@@ -21,7 +21,11 @@ type PairingRoute = {
   dmPreviewKey?: string;
 };
 /** アプリに返すルートの設定。鍵の値は返さない (端末はもう持っていて、応答から鍵が漏れる経路を増やさない)。 */
-export type RouteSettings = { event_types: readonly NotificationType[]; dm_preview: boolean };
+export type RouteSettings = {
+  event_types: readonly NotificationType[];
+  dm_preview: boolean;
+  reauthorization_required?: true;
+};
 export type RouteChanges = {
   eventTypes?: NotificationType[];
   dmPreviewKey?: string | null;
@@ -180,9 +184,11 @@ export type DMPreviewGrant = {
 /** 接続のログインの許可を、本文の設定に使える時間。アプリは接続を終えるとすぐに設定を始める。 */
 export const dmPreviewGrantLifetime = 20_000;
 
+type StoredAuthorization = Authorization | { reauthorizationRequired: true; scopes: string[] };
+
 export class PairingStore extends DurableObject<Env> {
-  private authorizations(): Record<string, Authorization> {
-    return this.ctx.storage.kv.get<Record<string, Authorization>>("x_authorizations") ?? {};
+  private authorizations(): Record<string, StoredAuthorization> {
+    return this.ctx.storage.kv.get<Record<string, StoredAuthorization>>("x_authorizations") ?? {};
   }
 
   authorizationScopes(recipient: string): string[] {
@@ -228,24 +234,27 @@ export class PairingStore extends DurableObject<Env> {
     this.ctx.storage.kv.put("x_authorizations", grants);
     if (this.env.ENABLE_X_ACTIVITY !== "true") return;
     const due = Object.entries(grants)
-      .filter(([, grant]) => grant.next <= Date.now())
+      .filter(
+        (entry): entry is [string, Authorization] =>
+          "next" in entry[1] && entry[1].next <= Date.now(),
+      )
       .sort((a, b) => a[1].next - b[1].next)
       .slice(0, 3);
     for (const [recipient] of due) {
       const before = this.authorizations();
       const grant = before[recipient];
-      if (!grant || grant.next > Date.now()) continue;
+      if (!grant || !("next" in grant) || grant.next > Date.now()) continue;
       const attempt = crypto.randomUUID();
       before[recipient] = { ...grant, attempt, next: Date.now() + 5 * 60_000 };
       this.ctx.storage.kv.put("x_authorizations", before);
       const result = await refreshAuthorization(grant, this.env);
       const current = this.authorizations();
       // 待っている間に再接続が新しい許可を保存していたら、古い更新の結果で戻さない。
-      if (current[recipient]?.attempt !== attempt) continue;
+      const pending = current[recipient];
+      if (!pending || !("attempt" in pending) || pending.attempt !== attempt) continue;
       if (result.kind === "refreshed") current[recipient] = result.grant;
       else if (result.kind === "reauthorize") {
-        delete current[recipient];
-        console.error(JSON.stringify({ event: "x_oauth_reauthorization_required" }));
+        current[recipient] = { reauthorizationRequired: true, scopes: grant.scopes };
       } else {
         const failures = grant.failures + 1;
         current[recipient] = {
@@ -253,9 +262,18 @@ export class PairingStore extends DurableObject<Env> {
           failures,
           next: Date.now() + Math.min(5 * 60_000 * 2 ** Math.min(failures - 1, 3), 30 * 60_000),
         };
-        console.error(JSON.stringify({ event: "x_oauth_refresh_failed" }));
       }
       this.ctx.storage.kv.put("x_authorizations", current);
+      if (result.kind !== "refreshed") {
+        console.error({
+          event:
+            result.kind === "reauthorize"
+              ? "x_oauth_reauthorization_required"
+              : "x_oauth_refresh_failed",
+          status: result.status,
+          reason: result.reason,
+        });
+      }
     }
   }
 
@@ -985,11 +1003,16 @@ export class PairingStore extends DurableObject<Env> {
         changes,
         Date.now(),
       );
-      if (result.kind === "unchanged") return { kind: "updated", settings: routeSettings(route) };
       if (result.kind === "conflict" || result.kind === "limited") return { kind: result.kind };
-      state.routes[index] = result.route;
-      this.ctx.storage.kv.put("pairing", state);
-      return { kind: "updated", settings: routeSettings(result.route) };
+      if (result.kind === "changed") {
+        state.routes[index] = result.route;
+        this.ctx.storage.kv.put("pairing", state);
+      }
+      const settings = routeSettings(result.kind === "changed" ? result.route : route);
+      const authorization = this.authorizations()[route.recipient];
+      if (authorization && "reauthorizationRequired" in authorization)
+        settings.reauthorization_required = true;
+      return { kind: "updated", settings };
     });
   }
 
