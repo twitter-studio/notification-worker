@@ -1017,6 +1017,63 @@ describe("通知種類の許可リスト", () => {
     },
   );
 
+  it("X Chat の再送は同じ通知 ID にし、隣り合う Snowflake は区別する", async () => {
+    const relay = fakeRelay();
+    const environment = {
+      ...env(),
+      X_RELAY_ROUTES: JSON.stringify({
+        [recipient]: [
+          { route_id: crypto.randomUUID(), relay_token: env().RELAY_TOKEN, event_types: ["dm"] },
+        ],
+      }),
+    };
+    const chat = event("chat.received").data;
+    const deliver = (id: string, event_uuid: string) =>
+      post(
+        {
+          data: {
+            ...chat,
+            event_uuid,
+            payload: {
+              id,
+              sender_id: actor,
+              conversation_id: `${recipient}-${actor}`,
+              encoded_event: canary,
+            },
+          },
+        },
+        { relay, environment },
+      );
+    const first = "2222222222222222222";
+    expect((await deliver(first, "delivery-1")).status).toBe(200);
+    expect((await deliver(first, "delivery-2")).status).toBe(200);
+    expect((await deliver("2222222222222222223", "delivery-2")).status).toBe(200);
+    expect(relay.queued).toHaveLength(3);
+    const ids = relay.queued.map((job) => XJobSchema.parse(job).event.event_id);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+    expect(JSON.stringify(relay.queued)).not.toContain(first);
+    expect(JSON.stringify(relay.queued)).not.toContain(canary);
+  });
+
+  it.each(["", "0", "01", "-1", "abc", "1".repeat(20), 123])(
+    "X Chat の不正な ID %s を配信 ID で補わない",
+    async (id) => {
+      const relay = fakeRelay();
+      const response = await post(
+        {
+          data: {
+            ...event("chat.received").data,
+            payload: { id, sender_id: actor, encoded_event: canary },
+          },
+        },
+        { relay },
+      );
+      expect(response.status).toBe(422);
+      expect(relay.queued).toEqual([]);
+    },
+  );
+
   it("DM は宛先を確認し、本文・X Chat の暗号文・トークンを転送しない", async () => {
     const relay = fakeRelay([
       Response.json({}, { status: 202 }),
@@ -1175,9 +1232,13 @@ describe("通知種類の許可リスト", () => {
     expect(JSON.stringify(relay.sent)).not.toContain(canary);
   });
 
-  it.each([false, true])(
-    "X Chat を端末ルートで暗号化し、大きな鍵変更は省く（%s）",
-    async (large) => {
+  it.each([
+    { large: false, separator: ":", id: undefined },
+    { large: true, separator: ":", id: undefined },
+    { large: false, separator: "-", id: "2222222222222222222" },
+  ])(
+    "X Chat を端末ルートで暗号化し、大きな鍵変更は省く（区切り $separator、大きな鍵変更 $large）",
+    async ({ large, separator, id }) => {
       const relay = fakeRelay();
       const key = new Uint8Array(32).fill(7);
       const routeID = crypto.randomUUID();
@@ -1196,7 +1257,7 @@ describe("通知種類の許可リスト", () => {
       };
       const chat = {
         sender_id: actor,
-        conversation_id: `${recipient}:${actor}`,
+        conversation_id: `${recipient}${separator}${actor}`,
         conversation_key_version: "123",
         encoded_event: btoa(large ? "m".repeat(600) : "synthetic-chat-message"),
         conversation_key_change_event: btoa(large ? "k".repeat(1800) : "synthetic-key-change"),
@@ -1206,7 +1267,7 @@ describe("通知種類の許可リスト", () => {
           data: {
             ...event("chat.received").data,
             event_uuid: crypto.randomUUID(),
-            payload: { ...chat, conversation_token: canary },
+            payload: { ...chat, id, conversation_token: canary },
           },
         },
         { relay, environment },

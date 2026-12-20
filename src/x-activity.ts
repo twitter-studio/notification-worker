@@ -12,8 +12,9 @@ import {
 } from "./x-preview";
 import type { XEvent } from "./x-queue";
 
-export const XUserID = z.string().regex(/^[1-9][0-9]{0,18}$/);
-const PostID = XUserID;
+const Snowflake = z.string().regex(/^[1-9][0-9]{0,18}$/);
+export const XUserID = Snowflake;
+const PostID = Snowflake;
 const ActivityEventID = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const EncodedChatEvent = z
   .string()
@@ -138,7 +139,7 @@ const Event = z.object({
       event_type: z.literal("chat.received"),
       event_uuid: z.unknown(),
       payload: z.object({
-        id: z.uuid().optional(),
+        id: z.union([Snowflake, z.uuid()]).optional(),
         sender_id: XUserID,
         encoded_event: z.string().min(1),
         conversation_id: z
@@ -305,7 +306,6 @@ export function normalizeXEvent(json: unknown, now: Date): NormalizedXEvent {
     return events.length === 0 ? { kind: "dropped" } : { kind: "batch", recipient, events };
   }
   if (data.event_type === "chat.received") {
-    // 既存配送と同じ重複判定を維持する。公式の形式では payload.id が省略される。
     const sourceID = ActivityEventID.safeParse(data.payload.id ?? data.event_uuid);
     if (!sourceID.success)
       return { kind: "invalid", stage: "dm", fields: ["data.event_uuid", "data.payload.id"] };
