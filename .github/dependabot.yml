@@ -11,6 +11,19 @@ updates:
       codeql:
         patterns:
           - github/codeql-action/*
+      codeql-security:
+        applies-to: security-updates
+        patterns:
+          - github/codeql-action/*
+      node-setup:
+        patterns:
+          - actions/setup-node
+          - pnpm/action-setup
+      node-setup-security:
+        applies-to: security-updates
+        patterns:
+          - actions/setup-node
+          - pnpm/action-setup
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -24,3 +37,18 @@ updates:
         patterns:
           - wrangler
           - "@cloudflare/*"
+          - vitest
+      cloudflare-security:
+        applies-to: security-updates
+        patterns:
+          - wrangler
+          - "@cloudflare/*"
+          - workerd
+          - miniflare
+          - vitest
+          - "@vitest/*"
+          - vite
+          - rolldown
+          - sharp
+          - semver
+          - ws
