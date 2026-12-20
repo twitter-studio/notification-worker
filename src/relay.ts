@@ -34,8 +34,8 @@ export type SubrequestBudget = { remaining: number };
 /** Retry-After の上限 (1 日)。イベントの時刻から 1 日を過ぎたものは送らないので、それより長く待たせても意味がない。 */
 export const MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60;
 
-/** 1 つのイベントを送る通常の回数の上限。旧中継向けのユーザー名なし再送を 1 回追加できる。 */
-export const MAX_ATTEMPTS = 3;
+/** 通常の送信回数の上限。旧中継向けにはプロフィール、ユーザー名の順に省く再送を追加できる。 */
+const MAX_ATTEMPTS = 3;
 /** 1 回の要求の中で待つのは、この秒数までの Retry-After だけ。長いものは、Webhook を送ってきた側のやり直しに任せる。 */
 export const MAX_INLINE_WAIT_SECONDS = 5;
 /**
@@ -55,9 +55,8 @@ export async function sendToRelay(
   config: RelayConfig,
   event: RelayEvent,
   deps: RelayDeps,
-  budget: SubrequestBudget,
+  budget: SubrequestBudget = { remaining: MAX_SUBREQUESTS },
 ): Promise<RelayOutcome> {
-  const { follower_username, ...eventWithoutFollower } = event;
   let requestEvent = event;
   let retryAfterSeconds = 1;
   let maxAttempts = MAX_ATTEMPTS;
@@ -91,8 +90,12 @@ export async function sendToRelay(
     }
     // 本文は読まずに捨てる (中継の API のエラーの文を、ログに写さない)。
     await response.body?.cancel();
-    if (response.status === 422 && requestEvent === event && follower_username !== undefined) {
-      requestEvent = eventWithoutFollower;
+    if (response.status === 422 && requestEvent.follower_username !== undefined) {
+      const { follower_name, follower_image, follower_username, ...withoutFollower } = requestEvent;
+      requestEvent =
+        follower_name === undefined && follower_image === undefined
+          ? withoutFollower
+          : { ...withoutFollower, follower_username };
       if (attempt === maxAttempts) maxAttempts++;
       continue;
     }

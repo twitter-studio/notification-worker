@@ -2,22 +2,18 @@ import { z } from "zod";
 import { readBody } from "./body";
 
 export const PreviewHandle = z.string().regex(/^[A-Za-z0-9_]{1,15}$/);
+export const PreviewName = z.string().refine((value) => displayNameOf(value) === value);
+export const PreviewImage = z.string().refine((value) => profileImageOf(value) === value);
 export const XNotificationPreview = z.strictObject({
   author: PreviewHandle,
   excerpt: z.string().min(1).max(280),
   // 通知を起こしたアカウントの表示名とアイコン。アプリの通知拡張が、送った人の Communication Notifications に使う
   // (中継の ADR-0009)。形は displayNameOf と profileImageOf で確かめてから入れる。
-  author_name: z
-    .string()
-    .refine((value) => displayNameOf(value) === value)
-    .optional(),
-  author_image: z
-    .string()
-    .refine((value) => profileImageOf(value) === value)
-    .optional(),
+  author_name: PreviewName.optional(),
+  author_image: PreviewImage.optional(),
 });
 
-const Profile = z.object({
+export const Profile = z.object({
   id: z.string(),
   username: PreviewHandle.optional().catch(undefined),
   name: z.string().optional().catch(undefined),
@@ -147,8 +143,8 @@ const MAX_DISPLAY_NAME_LENGTH = 100;
 /** 表示名から制御文字と書字方向の制御を除く。X の表示名は 50 文字までなので、長すぎるものは使わない。 */
 function displayNameOf(name: string | undefined): string | undefined {
   const line = name
-    ?.replace(/\s+/gu, " ")
-    .replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, "")
+    ?.replace(/(?!\s)[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, "")
+    .replace(/\s+/gu, " ")
     .trim();
   return line && line.length <= MAX_DISPLAY_NAME_LENGTH ? line : undefined;
 }
@@ -281,6 +277,31 @@ async function lookupPostExcerpt(
     fetch,
   );
   return excerptOf(response?.data.text);
+}
+
+export function followerFields(
+  source: z.infer<typeof Profile>,
+  users: readonly z.infer<typeof Profile>[],
+  previewEnabled: boolean,
+) {
+  if (!previewEnabled)
+    return source.username === undefined ? {} : { follower_username: source.username };
+  const profiles = [source, ...users.filter((user) => user.id === source.id)];
+  const username = profiles.find((profile) => profile.username !== undefined)?.username;
+  if (username === undefined) return {};
+  if (profiles.some((profile) => profile.withheld != null)) return { follower_username: username };
+  let name: string | undefined;
+  let image: string | undefined;
+  for (const profile of profiles) {
+    if (profile.username?.toLowerCase() !== username.toLowerCase()) continue;
+    name ??= displayNameOf(profile.name);
+    image ??= profileImageOf(profile.profile_image_url);
+  }
+  return {
+    follower_username: username,
+    ...(name === undefined ? {} : { follower_name: name }),
+    ...(image === undefined ? {} : { follower_image: image }),
+  };
 }
 
 function previewActor(authorID: string, users: readonly unknown[]): Actor {
