@@ -4,9 +4,10 @@ import { CLOCK_SKEW_MS, MAX_EVENT_AGE_MS } from "./normalize";
 import {
   dmSenderFrom,
   excerptOf,
+  followerFields,
   PostPreviewFields,
-  PreviewHandle,
   type PreviewSource,
+  Profile,
   previewSourceFor,
   previewSourceForReferencedPost,
 } from "./x-preview";
@@ -45,12 +46,7 @@ const Common = {
   filter: z.object({ user_id: XUserID }),
 };
 const PostReference = z.object({ type: z.string(), id: PostID });
-const FollowUser = z.object({
-  data: z.object({
-    id: XUserID,
-    username: PreviewHandle.optional().catch(undefined),
-  }),
-});
+const FollowProfile = Profile.extend({ id: XUserID });
 const ActivityKind = z.enum([
   "post.mention.create",
   "post.reply.create",
@@ -104,7 +100,14 @@ const Event = z.object({
       ...Common,
       event_type: z.literal("follow.follow"),
       event_uuid: ActivityEventID,
-      payload: z.object({ source: FollowUser, target: FollowUser }),
+      includes: z
+        .object({ users: z.array(FollowProfile).max(100).optional() })
+        .nullish()
+        .catch(null),
+      payload: z.object({
+        source: z.object({ data: FollowProfile }),
+        target: z.object({ data: z.object({ id: XUserID }) }),
+      }),
     }),
     z.object({
       ...Common,
@@ -251,7 +254,11 @@ type NormalizedXEvent =
   | ({ kind: "accepted"; recipient: string } & AcceptedEvent)
   | { kind: "batch"; recipient: string; events: AcceptedEvent[] };
 
-export function normalizeXEvent(json: unknown, now: Date): NormalizedXEvent {
+export function normalizeXEvent(
+  json: unknown,
+  now: Date,
+  previewEnabled: boolean,
+): NormalizedXEvent {
   const envelope = Envelope.safeParse(json);
   if (!envelope.success) {
     // 再送の完了通知は投稿ではない (#35)。未知の形式は引き続き拒否する。
@@ -337,6 +344,26 @@ export function normalizeXEvent(json: unknown, now: Date): NormalizedXEvent {
       event: { type: "dm", occurred_at },
     };
   }
+  if (data.event_type === "follow.follow") {
+    const follower = data.payload.source.data;
+    if (data.payload.target.data.id !== recipient || follower.id === recipient)
+      return { kind: "dropped" };
+    return {
+      kind: "accepted",
+      recipient,
+      sourceID: data.event_uuid,
+      previewSource: undefined,
+      event: {
+        type: "follow",
+        occurred_at,
+        ...followerFields(
+          follower,
+          data.includes?.users ?? [],
+          previewEnabled && data.includes !== null,
+        ),
+      },
+    };
+  }
   const users = data.includes?.users ?? [];
   const tweets = data.includes?.tweets ?? [];
   if (data.event_type === "like.create") {
@@ -355,23 +382,6 @@ export function normalizeXEvent(json: unknown, now: Date): NormalizedXEvent {
         tweets,
       }),
       event: { type: "like", post_id: liked_tweet_id, occurred_at },
-    };
-  }
-  if (data.event_type === "follow.follow") {
-    const follower = data.payload.source.data;
-    if (data.payload.target.data.id !== recipient || follower.id === recipient)
-      return { kind: "dropped" };
-    const { username } = follower;
-    return {
-      kind: "accepted",
-      recipient,
-      sourceID: data.event_uuid,
-      previewSource: undefined,
-      event: {
-        type: "follow",
-        occurred_at,
-        ...(username === undefined ? {} : { follower_username: username }),
-      },
     };
   }
   if (data.payload.author_id === recipient) return { kind: "dropped" };

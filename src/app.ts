@@ -147,7 +147,8 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
   } catch {
     return problem(400, "Bad Request");
   }
-  const normalized = normalizeXEvent(json, new Date());
+  const previewEnabled = isEnabled(env.ENABLE_X_NOTIFICATION_PREVIEW);
+  const normalized = normalizeXEvent(json, new Date(), previewEnabled);
   if (normalized.kind === "replay_status") {
     log("log", "x_webhook_replay_status", { state: normalized.state });
     return new Response(null, { status: 200 });
@@ -210,7 +211,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
         const bearer = env.X_PREVIEW_BEARER_TOKEN;
         const [eventID, preview, sender] = await Promise.all([
           xEventID(idSecret, recipient, event, sourceID),
-          isEnabled(env.ENABLE_X_NOTIFICATION_PREVIEW)
+          previewEnabled
             ? resolvePreview(
                 previewSource,
                 env.X_PREVIEW_BEARER_TOKEN,
@@ -223,7 +224,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
           dmPreviewSource?.sender === undefined &&
           dmSenderID !== undefined &&
           bearer &&
-          isEnabled(env.ENABLE_X_NOTIFICATION_PREVIEW)
+          previewEnabled
             ? lookupSender(dmSenderID, bearer)
             : undefined,
         ]);

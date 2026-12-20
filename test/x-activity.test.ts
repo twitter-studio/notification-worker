@@ -307,6 +307,11 @@ describe("通知のプレビュー", () => {
       },
     ],
     [
+      "制御文字を除いてから空白をまとめた表示名",
+      { name: "Example \u202E Name" },
+      { author_name: "Example Name" },
+    ],
+    [
       "形の違う表示名とアイコンは入れない",
       { name: "N".repeat(101), profile_image_url: "https://example.com/profile_images/1/e.jpg" },
       {},
@@ -754,6 +759,105 @@ describe("許可イベントの正規化と再送", () => {
     const relay = fakeRelay();
     expect((await post(payload, { relay })).status).toBe(422);
     expect(relay.sent).toEqual([]);
+  });
+});
+
+describe("フォロー通知のプレビュー", () => {
+  const actor = "3333333333333333333";
+  const image = "https://pbs.twimg.com/profile_images/1/example_normal.jpg";
+  const follower = { id: actor, username: "ExampleUser", protected: true };
+  const profile = { ...follower, name: "表示名", profile_image_url: image };
+  const handle = { follower_username: follower.username };
+  const full = { ...handle, follower_name: profile.name, follower_image: image };
+  const withheld = { country_codes: ["DE"] };
+
+  async function deliver(source: unknown, users: unknown, enabled = true) {
+    const relay = fakeRelay();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const environment = testEnv({
+      ENABLE_X_ACTIVITY: "true",
+      X_NOTIFICATION_TYPES: "follow",
+      ENABLE_X_NOTIFICATION_PREVIEW: String(enabled),
+      X_PREVIEW_BEARER_TOKEN: "synthetic-preview-bearer",
+    });
+    const data = {
+      ...event("follow.follow").data,
+      payload: {
+        source: { data: source },
+        target: { data: { id: recipient, username: "Recipient", name: canary } },
+      },
+      includes: { users },
+    };
+    const response = await post(
+      { data },
+      { relay: { ...relay, deps: { ...relay.deps, fetch } }, environment },
+    );
+    expect(await response.json()).toEqual({ counts: { queued: 1 } });
+    expect(fetch).not.toHaveBeenCalled();
+    const job = XJobSchema.parse(relay.queued[0]);
+    await handleXQueue(
+      [{ body: job, attempts: 1, ack: vi.fn(), retry: vi.fn() }],
+      environment,
+      relay.deps,
+    );
+    expect(relay.sent[0]?.body).toEqual(job.event);
+    for (const value of [canary, recipient, actor])
+      expect(JSON.stringify(job)).not.toContain(value);
+    for (const value of [actor, profile.name, follower.username, image])
+      expect(JSON.stringify(info.mock.calls)).not.toContain(value);
+    const { event_id, type, occurred_at, ...fields } = job.event;
+    expect(type).toBe("follow");
+    expect(occurred_at).toBe(data.created_at);
+    return { event_id, fields };
+  }
+
+  it("非公開のフォロー元も表示し、プレビューを切ると同じイベント ID でユーザー名だけ送る", async () => {
+    const enabled = await deliver({ ...profile, name: "  表\n\u202E 示名 " }, []);
+    expect(enabled.fields).toEqual({ ...full, follower_name: "表 示名" });
+    expect(await deliver(profile, [], false)).toEqual({
+      event_id: enabled.event_id,
+      fields: handle,
+    });
+  });
+
+  it("同じ ID とユーザー名の展開情報だけで補い、フォロー元にある値を優先する", async () => {
+    const users = [
+      { ...profile, id: recipient, name: canary, withheld },
+      {
+        ...profile,
+        username: "SomebodyElse",
+        profile_image_url: image.replace("example", "other"),
+      },
+      { ...profile, username: "exampleuser", name: canary },
+    ];
+    expect((await deliver({ ...follower, name: profile.name }, users)).fields).toEqual(full);
+    expect((await deliver({ id: actor }, [profile])).fields).toEqual(full);
+  });
+
+  it("展開情報が省略された場合と 100 件までは送るが、上限を超えたらユーザー名だけにする", async () => {
+    const users = Array.from({ length: 100 }, (_, i) => ({ id: String(i + 1) }));
+    expect((await deliver(profile, undefined)).fields).toEqual(full);
+    expect((await deliver(profile, users)).fields).toEqual(full);
+    expect((await deliver(profile, [...users, { id: actor, withheld }])).fields).toEqual(handle);
+  });
+
+  it.each([
+    [profile, { id: actor, withheld }, handle],
+    [profile, null, handle],
+    [profile, [{ withheld }], handle],
+    [{ ...profile, withheld }, [profile], handle],
+    [profile, [{ id: actor, username: "Other", withheld }], handle],
+    [{ ...profile, username: "bad handle" }, [], {}],
+    [{ ...profile, name: "x".repeat(101) }, [], { ...handle, follower_image: image }],
+    [
+      { ...profile, profile_image_url: `${image}?` },
+      [],
+      { ...handle, follower_name: profile.name },
+    ],
+    [{ ...profile, profile_image_url: "https://other.example/a.jpg", name: 42 }, [], handle],
+  ])("表示制限と不正な項目を除いて送る (%#)", async (source, users, expected) => {
+    expect((await deliver(source, users)).fields).toEqual(expected);
   });
 });
 

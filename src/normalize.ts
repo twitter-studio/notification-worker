@@ -13,6 +13,8 @@ export type RelayEvent = {
   post_id?: string | undefined;
   route_id?: string | undefined;
   follower_username?: string | undefined;
+  follower_name?: string | undefined;
+  follower_image?: string | undefined;
   occurred_at: string;
 };
 

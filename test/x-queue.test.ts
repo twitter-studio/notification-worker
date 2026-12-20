@@ -26,6 +26,86 @@ function message(body: unknown, attempts = 1) {
 }
 
 describe("Xイベントの永続Queueからの配信", () => {
+  it("配送前にプレビューを切ると、待機中のフォロー通知もユーザー名だけで送る", async () => {
+    const input = await job();
+    const { event_id, occurred_at } = input.event;
+    const follow = { type: "follow", event_id, occurred_at, follower_username: "example" };
+    const item = message({
+      ...input,
+      event: {
+        ...follow,
+        follower_name: "表示名",
+        follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg",
+      },
+    });
+    const relay = fakeRelay();
+    await handleXQueue(
+      [item],
+      testEnv({
+        ENABLE_X_ACTIVITY: "true",
+        X_NOTIFICATION_TYPES: "follow",
+        ENABLE_X_NOTIFICATION_PREVIEW: "false",
+      }),
+      relay.deps,
+    );
+    expect(relay.sent.map(({ body }) => body)).toEqual([follow]);
+    expect(item.ack).toHaveBeenCalledOnce();
+  });
+  it("フォロー元のプロフィールは有効なユーザー名付きのフォローだけに許す", async () => {
+    const input = await job();
+    const { event_id, occurred_at } = input.event;
+    const follow = { type: "follow", event_id, occurred_at };
+    const username = { follower_username: "example" };
+    const name = { follower_name: "表示名" };
+    const image = { follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg" };
+    for (const invalid of [
+      { ...input.event, ...username, ...name, ...image },
+      { ...follow, ...name },
+      { ...follow, ...image },
+      { ...follow, ...username, follower_name: "方向\u202E制御" },
+      { ...follow, ...username, follower_image: `${image.follower_image}#anchor` },
+    ]) {
+      expect(XJobSchema.safeParse({ ...input, event: invalid }).success).toBe(false);
+    }
+  });
+  it.each([1, 2])(
+    "旧中継の 422 を %s 回受けたら表示名と画像、ユーザー名の順に省く",
+    async (count) => {
+      const input = await job();
+      const { event_id, occurred_at } = input.event;
+      const follow = { type: "follow", event_id, occurred_at };
+      const username = { ...follow, follower_username: "example" };
+      const profile = {
+        ...username,
+        follower_name: "表示名",
+        follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg",
+      };
+      const relay = fakeRelay([
+        new Error("offline"),
+        new Error("offline"),
+        ...Array.from({ length: count }, () => new Response(null, { status: 422 })),
+      ]);
+      const item = message({ ...input, event: profile }, 6);
+      await handleXQueue(
+        [item],
+        testEnv({
+          ENABLE_X_ACTIVITY: "true",
+          X_NOTIFICATION_TYPES: "follow",
+          ENABLE_X_NOTIFICATION_PREVIEW: "true",
+        }),
+        relay.deps,
+      );
+      expect(relay.sent.map(({ body }) => body)).toEqual([
+        profile,
+        profile,
+        profile,
+        username,
+        ...(count === 2 ? [follow] : []),
+      ]);
+      expect(item.ack).toHaveBeenCalledOnce();
+      expect(item.retry).not.toHaveBeenCalled();
+    },
+  );
   it.each(["accepted", "duplicate"])("中継の%sを受けた後だけackする", async (status) => {
     const relay = fakeRelay([Response.json({ status }, { status: 202 })]);
     const input = await job();
