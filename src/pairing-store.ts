@@ -8,6 +8,8 @@ import {
 } from "./config";
 import type { DMPreviewSession } from "./dm-preview-setup";
 import type { X_NOTIFICATION_TYPES } from "./normalize";
+import { type Authorization, refreshAuthorization } from "./x-oauth";
+import { scopesFor } from "./x-subscriptions";
 
 type NotificationType = (typeof X_NOTIFICATION_TYPES)[number];
 type PairingRoute = {
@@ -19,7 +21,11 @@ type PairingRoute = {
   dmPreviewKey?: string;
 };
 /** アプリに返すルートの設定。鍵の値は返さない (端末はもう持っていて、応答から鍵が漏れる経路を増やさない)。 */
-export type RouteSettings = { event_types: readonly NotificationType[]; dm_preview: boolean };
+export type RouteSettings = {
+  event_types: readonly NotificationType[];
+  dm_preview: boolean;
+  reauthorization_required?: true;
+};
 export type RouteChanges = {
   eventTypes?: NotificationType[];
   dmPreviewKey?: string | null;
@@ -50,6 +56,7 @@ export type StoredRoute = PairingRoute & {
 };
 /** X のログインの途中の状態。verifier は PKCE のもので、Worker の外へ出さない。 */
 export type Login = {
+  oauthScopes?: string[];
   state: string;
   verifier: string;
   /** ログインを始めたブラウザに置いた Cookie のハッシュ。別のブラウザで終えたログイン (罠のリンク) を断る。 */
@@ -177,7 +184,99 @@ export type DMPreviewGrant = {
 /** 接続のログインの許可を、本文の設定に使える時間。アプリは接続を終えるとすぐに設定を始める。 */
 export const dmPreviewGrantLifetime = 20_000;
 
+type StoredAuthorization = Authorization | { reauthorizationRequired: true; scopes: string[] };
+
 export class PairingStore extends DurableObject<Env> {
+  private authorizations(): Record<string, StoredAuthorization> {
+    return this.ctx.storage.kv.get<Record<string, StoredAuthorization>>("x_authorizations") ?? {};
+  }
+
+  authorizationScopes(recipient: string): string[] {
+    return [
+      ...new Set([
+        ...(this.authorizations()[recipient]?.scopes ?? []),
+        ...this.read()
+          .routes.filter((route) => route.recipient === recipient)
+          .flatMap((route) => scopesFor(route.eventTypes ?? defaultNotificationTypes)),
+      ]),
+    ];
+  }
+
+  saveAuthorization(
+    recipient: string,
+    grant: Pick<Authorization, "refreshToken" | "expiresAt" | "scopes">,
+  ): boolean {
+    return this.ctx.storage.transactionSync(() => {
+      if (!this.authorizationScopes(recipient).every((scope) => grant.scopes.includes(scope)))
+        return false;
+      this.ctx.storage.kv.put("x_authorizations", {
+        ...this.authorizations(),
+        [recipient]: {
+          ...grant,
+          next: Date.now() + Math.min(90 * 60_000, (grant.expiresAt - Date.now()) * 0.75),
+          failures: 0,
+        },
+      });
+      return true;
+    });
+  }
+
+  async refreshAuthorizations(): Promise<void> {
+    const allowed = new Set(
+      (this.env.ALLOWED_X_USER_IDS ?? "").split(",").map((value) => value.trim()),
+    );
+    const manual = new Set(xRelayTargets(this.env, true).map((target) => target.recipient));
+    const grants = this.authorizations();
+    for (const recipient of Object.keys(grants)) {
+      if (!allowed.has(recipient) || (!manual.has(recipient) && !this.inUse(recipient, Date.now())))
+        delete grants[recipient];
+    }
+    this.ctx.storage.kv.put("x_authorizations", grants);
+    if (this.env.ENABLE_X_ACTIVITY !== "true") return;
+    const due = Object.entries(grants)
+      .filter(
+        (entry): entry is [string, Authorization] =>
+          "next" in entry[1] && entry[1].next <= Date.now(),
+      )
+      .sort((a, b) => a[1].next - b[1].next)
+      .slice(0, 3);
+    for (const [recipient] of due) {
+      const before = this.authorizations();
+      const grant = before[recipient];
+      if (!grant || !("next" in grant) || grant.next > Date.now()) continue;
+      const attempt = crypto.randomUUID();
+      before[recipient] = { ...grant, attempt, next: Date.now() + 5 * 60_000 };
+      this.ctx.storage.kv.put("x_authorizations", before);
+      const result = await refreshAuthorization(grant, this.env);
+      const current = this.authorizations();
+      // 待っている間に再接続が新しい許可を保存していたら、古い更新の結果で戻さない。
+      const pending = current[recipient];
+      if (!pending || !("attempt" in pending) || pending.attempt !== attempt) continue;
+      if (result.kind === "refreshed") current[recipient] = result.grant;
+      else if (result.kind === "reauthorize") {
+        current[recipient] = { reauthorizationRequired: true, scopes: grant.scopes };
+      } else {
+        const failures = grant.failures + 1;
+        current[recipient] = {
+          ...grant,
+          failures,
+          next: Date.now() + Math.min(5 * 60_000 * 2 ** Math.min(failures - 1, 3), 30 * 60_000),
+        };
+      }
+      this.ctx.storage.kv.put("x_authorizations", current);
+      if (result.kind !== "refreshed") {
+        console.error({
+          event:
+            result.kind === "reauthorize"
+              ? "x_oauth_reauthorization_required"
+              : "x_oauth_refresh_failed",
+          status: result.status,
+          reason: result.reason,
+        });
+      }
+    }
+  }
+
   /**
    * 接続のログインで得た読み取りトークン。接続した管理キーと本人で引き、本文の設定を始めたら、その要求に移す。
    * メモリだけに置き、ストレージに書かない (トークンを保存しない。ADR-0009)。Durable Object が入れ替わると失われ、
@@ -904,11 +1003,16 @@ export class PairingStore extends DurableObject<Env> {
         changes,
         Date.now(),
       );
-      if (result.kind === "unchanged") return { kind: "updated", settings: routeSettings(route) };
       if (result.kind === "conflict" || result.kind === "limited") return { kind: result.kind };
-      state.routes[index] = result.route;
-      this.ctx.storage.kv.put("pairing", state);
-      return { kind: "updated", settings: routeSettings(result.route) };
+      if (result.kind === "changed") {
+        state.routes[index] = result.route;
+        this.ctx.storage.kv.put("pairing", state);
+      }
+      const settings = routeSettings(result.kind === "changed" ? result.route : route);
+      const authorization = this.authorizations()[route.recipient];
+      if (authorization && "reauthorizationRequired" in authorization)
+        settings.reauthorization_required = true;
+      return { kind: "updated", settings };
     });
   }
 
