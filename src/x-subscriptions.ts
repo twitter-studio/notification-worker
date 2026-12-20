@@ -23,11 +23,11 @@ const specs: Record<NotificationType, Spec[]> = {
 };
 
 /**
- * Worker が作った購読に付ける tag の頭。後ろに Worker の印と試みごとの印を付ける (`tweetbot-worker-connect-<Worker>-<試み>`)。
+ * Worker が作った購読に付ける tag の頭。後ろに Worker の印と試みごとの印を付ける (`tweetbox-worker-connect-<Worker>-<試み>`)。
  * 記録をなくしても一覧からこの Worker が作ったものを見分けられ (同じ X アプリを使うほかの Worker の購読には触れない)、
  * 結果の分からない作成を拾い直すときに、今回の試みのものだけを拾える。
  */
-export const workerTag = "tweetbot-worker-connect";
+export const workerTag = "tweetbox-worker-connect";
 
 /** この Worker が作った購読の tag の頭。 */
 function workerPrefix(workerID: string): string {

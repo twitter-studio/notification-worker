@@ -141,7 +141,7 @@ async function startSetup(env: Env, x: ReturnType<typeof fakeX>) {
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Origin: origin,
-        Cookie: cookieOf(opened, "__Host-tweetbot-setup-confirm"),
+        Cookie: cookieOf(opened, "__Host-tweetbox-setup-confirm"),
       },
       body: new URLSearchParams({ confirm }),
     }),
@@ -150,7 +150,7 @@ async function startSetup(env: Env, x: ReturnType<typeof fakeX>) {
   );
   const authorize = new URL(started.headers.get("Location") ?? "https://invalid.test");
   x.setChallenge(authorize.searchParams.get("code_challenge") ?? "");
-  return { started, authorize, cookie: cookieOf(started, "__Host-tweetbot-setup") };
+  return { started, authorize, cookie: cookieOf(started, "__Host-tweetbox-setup") };
 }
 
 function callback(
@@ -205,7 +205,7 @@ describe("/setup", () => {
     expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
     expect(response.headers.get("X-Frame-Options")).toBe("DENY");
     expect(response.headers.getSetCookie().join("\n")).toMatch(
-      /__Host-tweetbot-setup-confirm=[A-Za-z0-9_-]+; Path=\/; Secure; HttpOnly; SameSite=Strict/,
+      /__Host-tweetbox-setup-confirm=[A-Za-z0-9_-]+; Path=\/; Secure; HttpOnly; SameSite=Strict/,
     );
     const body = await response.text();
     expect(body).toContain('<form method="post" action="/setup">');
@@ -221,7 +221,7 @@ describe("/setup", () => {
     expect(authorize.searchParams.get("scope")).toBe("tweet.read users.read");
     expect(authorize.searchParams.get("redirect_uri")).toBe(`${origin}/oauth/callback`);
     expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
-    expect(cookie).toMatch(/^__Host-tweetbot-setup=[A-Za-z0-9_-]+$/);
+    expect(cookie).toMatch(/^__Host-tweetbox-setup=[A-Za-z0-9_-]+$/);
     expect(started.headers.getSetCookie().join("\n")).toContain("SameSite=Lax");
   });
 
@@ -230,7 +230,7 @@ describe("/setup", () => {
     const env = setupEnv();
     const opened = await handle(new Request(`${origin}/setup`), env, x.deps);
     const confirm = /name="confirm" value="([^"]+)"/.exec(await opened.text())?.[1] ?? "";
-    const cookie = cookieOf(opened, "__Host-tweetbot-setup-confirm");
+    const cookie = cookieOf(opened, "__Host-tweetbox-setup-confirm");
     for (const [headers, value] of [
       [{ Origin: "https://evil.test", Cookie: cookie }, confirm],
       [{ Origin: origin }, confirm],
@@ -272,8 +272,8 @@ describe("/setup", () => {
     const env = setupEnv();
     const before = await handle(new Request(`${origin}/v1/pairing`), env, x.deps);
     expect(await before.json()).toEqual({
-      version: 3,
-      x_login: false,
+      version: 4,
+      tweetbox_login: false,
       dm_preview_setup: false,
       dm_preview_login: false,
     });
@@ -282,6 +282,7 @@ describe("/setup", () => {
     expect(response.status).toBe(200);
     const body = await response.text();
     expect(body).toContain("Webhook Ready");
+    expect(body).toContain("You can now connect from Tweetbox.");
     expect(body).toContain(webhookURL);
     expect(body).toContain("Registered now");
     expect(await storedWebhook(env)).toBe("5550001");
@@ -295,12 +296,12 @@ describe("/setup", () => {
       ],
     );
     expect(JSON.parse(x.calls[3]?.body ?? "{}")).toEqual({ url: webhookURL });
-    expect(response.headers.getSetCookie().join("\n")).toContain("__Host-tweetbot-setup=; ");
+    expect(response.headers.getSetCookie().join("\n")).toContain("__Host-tweetbox-setup=; ");
 
     const after = await handle(new Request(`${origin}/v1/pairing`), env, x.deps);
     expect(await after.json()).toEqual({
-      version: 3,
-      x_login: true,
+      version: 4,
+      tweetbox_login: true,
       dm_preview_setup: true,
       dm_preview_login: true,
     });
@@ -332,8 +333,8 @@ describe("/setup", () => {
       expect(await storedWebhook(env)).toBeUndefined();
       const version = await handle(new Request(`${origin}/v1/pairing`), env, x.deps);
       expect(await version.json()).toEqual({
-        version: 3,
-        x_login: false,
+        version: 4,
+        tweetbox_login: false,
         dm_preview_setup: false,
         dm_preview_login: false,
       });
@@ -429,7 +430,7 @@ describe("/setup", () => {
     const env = setupEnv();
     const { authorize, cookie } = await startSetup(env, x);
     const state = authorize.searchParams.get("state") ?? "";
-    const other = await callback(env, x, state, `__Host-tweetbot-setup=${"Z".repeat(43)}`);
+    const other = await callback(env, x, state, `__Host-tweetbox-setup=${"Z".repeat(43)}`);
     expect(other.status).toBe(400);
     expect(await other.text()).toContain("Start Again");
     // 開いた人が進めているログインの Cookie は消さない。
@@ -510,7 +511,7 @@ describe("/setup", () => {
         headers: {
           "Content-Type": "application/json",
           Origin: origin,
-          Cookie: cookieOf(opened, "__Host-tweetbot-setup-confirm"),
+          Cookie: cookieOf(opened, "__Host-tweetbox-setup-confirm"),
         },
         body: JSON.stringify({ confirm }),
       }),
@@ -547,6 +548,7 @@ describe("/setup", () => {
     const body = await response.text();
     expect(body).toContain('<html lang="ja">');
     expect(body).toContain("Webhookを用意しました");
+    expect(body).toContain("Tweetboxから接続できます。");
     expect(body).toContain("今登録しました");
   });
 
@@ -600,8 +602,8 @@ describe("/setup", () => {
     expect(await storedWebhook(env)).toBeUndefined();
     const version = await handle(new Request(`${origin}/v1/pairing`), env, second.deps);
     expect(await version.json()).toEqual({
-      version: 3,
-      x_login: false,
+      version: 4,
+      tweetbox_login: false,
       dm_preview_setup: false,
       dm_preview_login: false,
     });

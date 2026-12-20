@@ -134,7 +134,7 @@ async function fixture() {
     const cookies =
       consent.headers
         .getSetCookie()
-        .find((cookie) => cookie.startsWith("__Host-tweetbot-dm-preview=")) ?? "";
+        .find((cookie) => cookie.startsWith("__Host-tweetbox-dm-preview=")) ?? "";
     const callback = () =>
       handle(
         new Request(`${base}/oauth/callback?state=${state}&code=test-code`, {
@@ -170,7 +170,7 @@ describe("DM message preview setup", () => {
     expect(f.calls).toHaveLength(0);
     const result = await callback();
     expect(result.headers.get("Location")).toBe(
-      `tweetbot-worker://dm-preview?state=${f.body.app_state}`,
+      `tweetbox-worker://dm-preview?state=${f.body.app_state}`,
     );
     expect((await callback()).status).toBe(400);
     const key = crypto.getRandomValues(new Uint8Array(32));
@@ -389,7 +389,7 @@ describe("DM message preview setup", () => {
     const page = await handle(new Request(url), f.env, f.deps);
     expect(page.status).toBe(302);
     expect(page.headers.get("Location")).toBe(
-      `tweetbot-worker://dm-preview?state=${f.body.app_state}&error=rate_limited`,
+      `tweetbox-worker://dm-preview?state=${f.body.app_state}&error=rate_limited`,
     );
     // どのログインか分からなければ、待つように書いた文のページを出す。
     const unknown = await handle(
@@ -420,10 +420,10 @@ describe("DM message preview setup", () => {
     const back = await callback();
     expect(back.status).toBe(302);
     expect(back.headers.get("Location")).toBe(
-      `tweetbot-worker://dm-preview?state=${f.body.app_state}&error=rate_limited`,
+      `tweetbox-worker://dm-preview?state=${f.body.app_state}&error=rate_limited`,
     );
     expect(back.headers.getSetCookie()).toContain(
-      "__Host-tweetbot-dm-preview=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+      "__Host-tweetbox-dm-preview=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
     );
     // 上限の中では書き込まないので、要求はブラウザでの同意を待つ状態のまま。
     expect((await f.store.readDMPreview(state))?.kind).toBe("authorizing");
@@ -452,7 +452,7 @@ describe("DM message preview setup", () => {
       f.deps,
     );
     expect(back.headers.get("Location")).toBe(
-      `tweetbot-worker://dm-preview?state=${f.body.app_state}&error=denied`,
+      `tweetbox-worker://dm-preview?state=${f.body.app_state}&error=denied`,
     );
     expect(f.calls).toHaveLength(0);
   });
@@ -468,7 +468,7 @@ describe("DM message preview setup", () => {
     expect((await handle(new Request(url), f.env, f.deps)).status).toBe(302);
     const again = await handle(new Request(url), f.env, f.deps);
     expect(again.status).toBe(410);
-    expect(await again.text()).toContain("Try again from Tweetbot");
+    expect(await again.text()).toContain("Try again from Tweetbox");
     expect(f.calls).toHaveLength(0);
   });
 

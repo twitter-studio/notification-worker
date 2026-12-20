@@ -21,9 +21,9 @@ type Store = NonNullable<ReturnType<typeof pairingStore>>;
 
 const loginLifetime = 10 * 60_000;
 /** ログインを始めたブラウザに置く Cookie。X から戻ったとき (外のサイトからの移動) にも付くよう Lax にする。 */
-const browserCookie = "__Host-tweetbot-setup";
+const browserCookie = "__Host-tweetbox-setup";
 /** `/setup` を開いたブラウザに置く Cookie。ログインのボタンのフォームの値と照らし合わせる。 */
-const confirmCookie = "__Host-tweetbot-setup-confirm";
+const confirmCookie = "__Host-tweetbox-setup-confirm";
 /** 本人の ID を読むだけの scope (`GET /2/users/me`)。購読は作らないので、ほかは求めない。 */
 const scopes = ["tweet.read", "users.read"];
 const api = "https://api.x.com";

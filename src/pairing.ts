@@ -75,7 +75,7 @@ export async function issuePairingCode(
   const expires = Date.now() + 10 * 60_000;
   const [lookup, proofKey] = await Promise.all([
     hash(code),
-    hash(`tweetbot-pairing-proof-key-v1\n${code}`),
+    hash(`tweetbox-pairing-proof-key-v1\n${code}`),
   ]);
   if (!(await store.issue({ recipient, hash: lookup, proofKey, expires, ...binding })))
     return undefined;
@@ -107,15 +107,13 @@ export async function handlePairing(
 ): Promise<Response> {
   const store = pairingStore(env);
   if (!store) return response(404);
-  // 版 2 で設定の API、版 3 で X でログインして接続する入口 (`/connect`) を足した。利用者が自分で置く Worker には
-  // 古い版が残るので、アプリは呼ぶ前に版を確かめる。`x_login` は、その Worker で `/connect` を使えるか。
   if (path === "/v1/pairing" && request.method === "GET") {
     // `/setup` で用意した Webhook の ID を読めなければ、使えないものとして答える (版の確かめまで失敗させない)。
     const login = (await connectConfig(env, store).catch(() => undefined)) !== undefined;
     return response(200, {
-      version: 3,
+      version: 4,
       dm_preview_setup: login,
-      x_login: login,
+      tweetbox_login: login,
       // 接続のログインの許可で、続けて DM 通知の本文を設定できる (`/connect` の `dm_preview`)。
       dm_preview_login: login,
     });
@@ -164,7 +162,7 @@ export async function handlePairing(
       ["sign"],
     );
     const message = [
-      "tweetbot-worker-pairing-v1",
+      "tweetbox-worker-pairing-v1",
       new URL(request.url).origin,
       x_user_id,
       route_id,
