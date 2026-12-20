@@ -67,4 +67,4 @@ Status: Accepted / 2026-11-04
 ## 影響
 
 - X の連携 (X-001) は、`POST /webhooks/x` に、X の署名と CRC の確かめ、X のイベントの正規化を足す。中継の API へ送る部分は、この流れを使う。
-- アプリ (tweetbot の IOS-001) の設定の画面は、中継の資格情報を 1 回だけ見せ、利用者がこの README の手順で Worker に置く。
+- アプリ (tweetbox の IOS-001) の設定の画面は、中継の資格情報を 1 回だけ見せ、利用者がこの README の手順で Worker に置く。

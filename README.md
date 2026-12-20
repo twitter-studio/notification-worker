@@ -1,6 +1,6 @@
 # notification-worker
 
-利用者が自分の Cloudflare に置く Worker のひな形です。イベントを受けて正規化し、運営の通知の中継 API (notification-service) へ、自分の中継の資格情報で送ります。中継の API が、tweetbot のアプリへ通知を送ります。
+利用者が自分の Cloudflare に置く Worker のひな形です。イベントを受けて正規化し、運営の通知の中継 API (notification-service) へ、自分の中継の資格情報で送ります。中継の API が Tweetbox へ通知を送ります。
 
 - 運営は、X の API の資格情報を集めません。XAA のメンション、直接返信、リツイート、引用ツイート、いいね、新規フォロー、DM 受信に対応します。既定で無効 (`ENABLE_X_ACTIVITY=false`) です。種類ごとの選択は[本番セットアップ](ops/production-setup.md#通知の種類を選ぶ)を参照してください。
 - 今は、試すための模擬のイベント (`POST /webhooks/mock`) を送れます。
@@ -15,14 +15,14 @@
 | `GET /webhooks/x`                         | XのCRC。既定では404                                                                                                                                                         |
 | `POST /webhooks/x`                        | XAA の署名を確認して、本人宛てで有効にした通知だけを Queue へ保存。既定では404                                                                                              |
 | `GET /setup`, `POST /setup`               | 許可した X アカウントでログインし、この Worker の Webhook を登録・確かめる ([手順](ops/production-setup.md#setup-で-webhook-を用意する))。X でのログインの設定がなければ404 |
-| `GET /connect`                            | Tweetbot から X でログインして接続する (確かめのページは出さない)。X でのログインの設定がなければ404                                                                        |
+| `GET /connect`                            | Tweetbox から X でログインして接続する (確かめのページは出さない)。X でのログインの設定がなければ404                                                                        |
 | `GET /oauth/callback`                     | `/setup` と `/connect` の X のログインの戻り先                                                                                                                              |
 | `GET /v1/pairing`, `POST /v1/pairing/...` | 接続の版の確かめと、接続・設定の API。接続の設定がなければ404                                                                                                               |
 
 ## 用意するもの
 
 - 自分の Cloudflare アカウント。Workers と Queues の利用枠は、初回セットアップで確認します。
-- Tweetbot の通知登録と端末の所有確認を完了した iPhone または iPad。
+- Tweetbox の通知登録と端末の所有確認を完了した iPhone または iPad。
 - X 通知を受ける場合は、自分の X 開発者アプリ。
 - [mise](https://mise.jdx.dev) と Node.js。下の管理トークン生成と、管理者の一覧・強制解除 CLI に使います。開発時は pnpm も使います。
 
@@ -30,12 +30,16 @@
 
 ### Deploy to Cloudflare のボタンで配置する
 
+**このひな形は Tweetbox 専用です。旧版の Tweetbot からは接続できません。** Tweetbox と中継の準備が整うまで、新規配置も既存の Worker の更新もお待ちください。
+
+既存の Worker は、旧版の全端末・全アカウントで[接続を解除](ops/production-setup.md#接続を解除停止する)し、旧 Worker が作った購読の削除と Queue が空になったことを確認してから更新してください。更新後は購読のタグが変わるため、旧 Worker の購読をタグで識別できなくなります。
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/twitter-studio/notification-worker)
 
-ボタンを押すと、Cloudflare がこのリポジトリを自分の GitHub アカウントに写し、設定 (`wrangler.jsonc`) のとおりに、Worker、Queue、Durable Object を作って配置します ([ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md) の段 5)。X の通知を Tweetbot から接続して受け取るときは、次のように進めます。
+ボタンを押すと、Cloudflare がこのリポジトリを自分の GitHub アカウントに写し、設定 (`wrangler.jsonc`) のとおりに、Worker、Queue、Durable Object を作って配置します ([ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md) の段 5)。X の通知を Tweetbox から接続して受け取るときは、次のように進めます。
 
 1. 自分の X の開発者アプリを用意し、OAuth 2.0 の Client ID と Client Secret、App-only の Bearer Token を手元に用意します。
-2. `PAIRING_ADMIN_TOKEN` を作ります。Worker にだけ置く管理用の値で、Tweetbot には入れません。接続の一覧と解除の CLI でも使うので、パスワードの管理アプリなどに保存します。画面にもログにも出さずにクリップボードへ写すには、macOS では次のようにします。
+2. `PAIRING_ADMIN_TOKEN` を作ります。Worker にだけ置く管理用の値で、Tweetbox には入れません。接続の一覧と解除の CLI でも使うので、パスワードの管理アプリなどに保存します。画面にもログにも出さずにクリップボードへ写すには、macOS では次のようにします。
 
    ```sh
    node -e 'process.stdout.write("tpa_" + require("node:crypto").randomBytes(32).toString("base64url"))' | pbcopy
@@ -45,15 +49,15 @@
 
 3. ボタンを押し、配置の画面で次の値を入れます (どの値にも、画面に説明が出ます。値は引用符を付けずに入れます)。
    - 「Create private Git repository」にチェックを入れ、写すリポジトリを非公開にします (配置の画面で入れた変数の値は、写したリポジトリの `wrangler.jsonc` に書き込まれます)。
-   - 変数: `ENABLE_X_ACTIVITY` を `true`、`X_OAUTH2_CLIENT_ID`、`ALLOWED_X_USER_IDS` (自分の X ユーザーの数値 ID)、`RELAY_URL` (既定は本番の中継 `https://notification-service-production.zunda-dev.workers.dev` です。Tweetbot が端末を登録した中継と違うと、通知は届きません。開発中の版のアプリで試すときは、そのアプリが使う中継に変えます。ほかの URL を入れると、端末の中継の資格情報がそこへ送られます)。変数の欄は平文で残るので、秘密を入れません。
+   - 変数: `ENABLE_X_ACTIVITY` を `true`、`X_OAUTH2_CLIENT_ID`、`ALLOWED_X_USER_IDS` (自分の X ユーザーの数値 ID)、`RELAY_URL` (既定は本番の中継 `https://notification-service-production.zunda-dev.workers.dev` です。Tweetbox が端末を登録した中継と違うと、通知は届きません。開発中の版のアプリで試すときは、そのアプリが使う中継に変えます。ほかの URL を入れると、端末の中継の資格情報がそこへ送られます)。変数の欄は平文で残るので、秘密を入れません。
    - 秘密: `X_OAUTH2_CLIENT_SECRET`、`X_APP_BEARER_TOKEN`、`X_EVENT_ID_SECRET`、`PAIRING_ADMIN_TOKEN`。ボタンは、画面に出る変数と秘密をどれも必須の欄として求めます。任意の値は画面に出さないので、要るときは配置の後に置きます ([#59](https://github.com/twitter-studio/notification-worker/issues/59))。任意の秘密 (`MOCK_WEBHOOK_SECRET`、`X_PREVIEW_BEARER_TOKEN`。模擬イベントの開発では `RELAY_TOKEN` も使用) は、ダッシュボードか `wrangler secret put` で置きます (配置し直しても残ります)。任意の変数 (`X_WEBHOOK_ID`) は、写したリポジトリの `wrangler.jsonc` の `vars` に足して push します。
    - 「Select Queue」は「+ Create new」を選び、同じ Cloudflare のアカウントでほかの Worker が使っていない名前にします。今ある Queue を選ぶと、ほかの Worker と Queue を分け合うことになります。
    - 「Enable Preview builds」は切ります (この設定は版ごとの URL を作らないので、プレビューのビルドは要りません)。
 4. 配置が終わったら、X の開発者アプリの Callback URL に `https://<Worker のドメイン>/oauth/callback` を足します。
 5. ブラウザで `https://<Worker のドメイン>/setup` を開き、X でログインして Webhook を用意します ([手順](ops/production-setup.md#setup-で-webhook-を用意する))。
-6. Tweetbot の設定から、Worker の URL を入れて接続します。
+6. Tweetbox の設定から、Worker の URL を入れて接続します。
 
-ボタンでは、`/setup` を使うために、最初から `ENABLE_X_ACTIVITY` を `true` にします (下の「XAAの有効化前に確認すること」の、準備を終えてから有効にする手順の例外です)。X の購読は、`/setup` で Webhook を用意し、Tweetbot から接続するまで作りません。
+ボタンでは、`/setup` を使うために、最初から `ENABLE_X_ACTIVITY` を `true` にします (下の「XAAの有効化前に確認すること」の、準備を終えてから有効にする手順の例外です)。X の購読は、`/setup` で Webhook を用意し、Tweetbox から接続するまで作りません。
 
 2026-11-09 に、このボタンで試しの Worker を配置して確かめたこと:
 
@@ -74,7 +78,7 @@
 
 前の手順で、git で無視していた `wrangler.jsonc` を手元に作っていた場合は、この版を取り込む前に `wrangler.local.jsonc` へ名前を変えてください。`wrangler.jsonc` はコミットしたボタンの設定になったので、取り込むと、手元のものは警告なしに上書きされます。以後の `wrangler` のコマンドには、`--config wrangler.local.jsonc` を付けます。
 
-Tweetbotの本番通知を使う場合は、[利用者向けの初回セットアップ](ops/production-setup.md)から始めてください。鍵の更新・停止は[運用手順](ops/setup.md)を参照してください。`wrangler.example.jsonc` は型・テスト・build 用の設定で、端末接続の Durable Object を含みません。アプリ接続用 Worker の配置には使いません。
+Tweetboxの本番通知を使う場合は、[利用者向けの初回セットアップ](ops/production-setup.md)から始めてください。鍵の更新・停止は[運用手順](ops/setup.md)を参照してください。`wrangler.example.jsonc` は型・テスト・build 用の設定で、端末接続の Durable Object を含みません。アプリ接続用 Worker の配置には使いません。
 
 ## 模擬のイベントで試す
 
@@ -116,7 +120,7 @@ Tweetbotの本番通知を使う場合は、[利用者向けの初回セット�
 
 - 本人が所有するX開発者アプリのOAuth 2.0 client secretを、利用者Workerの`X_OAUTH2_CLIENT_SECRET`へ保存します。API bearerやユーザーのアクセストークンで代用しません。
 - 独立した32文字以上の乱数を`X_EVENT_ID_SECRET`へ保存します。署名秘密と共用せず、通常の署名鍵更新で変更しません。値をコマンド引数・チャット・ログへ出しません。
-- X アカウントの許可は `ALLOWED_X_USER_IDS` に設定し、端末は Tweetbot から接続します。中継資格情報・配送先 ID・DM プレビューの鍵はアプリが Worker へ送ります。人が配送先 JSON や接続コードを入力する手順はありません。
+- X アカウントの許可は `ALLOWED_X_USER_IDS` に設定し、端末は Tweetbox から接続します。中継資格情報・配送先 ID・DM プレビューの鍵はアプリが Worker へ送ります。人が配送先 JSON や接続コードを入力する手順はありません。
 - 利用者側にQueue `notification-x-events`を1つ用意し、保持を1日にします。設定例のproducerとconsumerの名前をそろえます。既存の模擬イベントだけを使う場合は、`queues`設定を利用者の設定から外せます。
 - 対象アカウント、アプリ、費用上限、Queue監視、削除と認可取り消しの手順を具体化し、承認後に配置・購読を行います。Xへの照会はオーナー判断により行いません。
 - `ENABLE_X_NOTIFICATION_PREVIEW=true` で、メンション・直接返信・引用ツイート・リツイート・いいねの通知に、公開設定にかかわらず、X から取得できた @ユーザー名と投稿の抜粋を表示できます。投稿者の表示名とアイコンの URL も中継に送り、アプリの通知拡張が送った人の Communication Notifications として出します (中継の ADR-0009)。いいねとリツイートには元のツイートの本文を使います。Webhook に必要な情報がなければ、`X_PREVIEW_BEARER_TOKEN` を設定した場合に限り、X の User Lookup を行います。元のツイートの Post Lookup も使う場合は `ENABLE_X_POST_PREVIEW_LOOKUP=true` を設定します。照会には X の利用料がかかる場合があります。本文を確認できない場合は定型文で通知します。対応する中継 API を先に配置してください。 [X Activity API の仕様](https://docs.x.com/x-api/activity/event-payloads#post-events)では、現在、非公開アカウントの投稿イベントは配信されません。
@@ -146,7 +150,7 @@ Tweetbotの本番通知を使う場合は、[利用者向けの初回セット�
 ## 気をつけること
 
 - Worker の URL は公開です。誰でも `GET /health` などを呼べ、自分の Workers の無料の枠 (1 日の要求の数、ログの数) を使えます。
-- `RELAY_URL` は、Tweetbot が端末を登録した中継と同じにします (本番は `https://notification-service-production.zunda-dev.workers.dev`)。ほかの URL を入れると、中継の資格情報がそこへ送られます。
+- `RELAY_URL` は、Tweetbox が端末を登録した中継と同じにします (本番は `https://notification-service-production.zunda-dev.workers.dev`)。ほかの URL を入れると、中継の資格情報がそこへ送られます。
 - `wrangler login` は、手元に広い範囲の権限を残します。デプロイし終えたら `pnpm wrangler logout` するか、範囲を絞った API トークンを使います。
 
 ## 開発
@@ -168,9 +172,9 @@ pnpm build   # デプロイはしない (--dry-run)
 
 ## DM通知の本文表示
 
-対応するTweetbotの「プッシュ通知 → DM通知の本文 → DM通知で本文を表示」から設定する。ファイルの書き出しやMacへの転送は不要。Twitterの読み取り許可後、PINはTweetbotにだけ入力する。WorkerはPIN・復元後の秘密鍵を受け取らず、本文設定用のアクセストークンはメモリだけで扱う。DM通知はWorker接続時にDMを選択して用意する。本文表示の設定は通知種類や購読を変更しない。最近の1対1の会話を最大20件準備し、新しい会話や鍵変更には再設定する。
+Tweetbox の「設定」→「通知」でアカウントを選び、「DM通知で本文を表示」をオンにする。ファイルの書き出しやMacへの転送は不要。Twitterの読み取り許可後、PINはTweetboxにだけ入力する。WorkerはPIN・復元後の秘密鍵を受け取らず、本文設定用のアクセストークンはメモリだけで扱う。DM通知はWorker接続時にDMを選択して用意する。本文表示の設定は通知種類や購読を変更しない。最近の1対1の会話を最大20件準備し、新しい会話や鍵変更には再設定する。
 
-アプリの対応確認には `GET /v1/pairing` の `dm_preview_setup` を使う。接続のログインで続けて設定できるか (`dm_preview_login`) も、ここで分かる。[APIの約束](docs/api/dm-preview-setup.md)を参照。古いWorkerは更新が必要。本番配置と実アカウントを使った検証は、オーナーの承認後に行う。
+Tweetbox は `GET /v1/pairing` で接続の版（`version` が 4 以上）、ログインの可否（`tweetbox_login`）、DM 本文の設定の可否（`dm_preview_setup`）を確かめる。接続のログインで続けて設定できるか (`dm_preview_login`) も、ここで分かる。[APIの約束](docs/api/dm-preview-setup.md)を参照。本番配置と実アカウントを使った検証は、オーナーの承認後に行う。
 
 ## Xの認可を期限前に更新する
 
@@ -178,7 +182,7 @@ pnpm build   # デプロイはしない (--dry-run)
 
 5分ごとのCronで更新予定を確認し、通常は発行から90分後に更新する（短い有効期限の場合は有効期間の75%後）。更新応答の新しいrefresh tokenへ置き換える。同じアカウントの更新中は5分の印を先に保存し、重複実行を抑える。再接続が保存した新しい許可は古い更新応答で上書きしない。一時的な失敗は5分から30分の待ち時間を置き、次のCronで再試行する。HTTP 400 の `invalid_grant`、トークンが無効と明記した `invalid_request`（#112）、不正な成功応答、scope不足では更新用トークンを削除し、再認可が必要という状態と再認可に必要な権限名だけを残す。他の `invalid_request` は再試行する。使う配送先・未使用コード・処理中ログインがなくなった許可、許可対象から外したアカウントの許可も次のCronで削除する。手動配送先があるアカウントは保持する。
 
-既存の接続にはrefresh tokenがないので、更新したWorkerへ配置した後に一度、通知に使う種類を選んでXの認可をやり直す。購読や端末ルートを先に消す必要はない。`/setup` とDM本文だけの設定では `offline.access` を要求せず、長期トークンを保存しない。
+`/setup` とDM本文だけの設定では `offline.access` を要求せず、長期トークンを保存しない。
 
 接続中の端末が管理キーで `POST /v1/pairing/settings` を呼ぶと、そのアカウントで再認可が必要な場合にだけ `reauthorization_required: true` を返す。端末の接続と購読は保持する。必要な権限を満たす本人の許可を保存すると、同じアカウントの全端末で次の設定取得から表示が消える。旧版ではこの項目がない。
 

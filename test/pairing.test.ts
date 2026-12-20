@@ -41,7 +41,7 @@ test("pairs only the selected account once, tests its relay, and removes just th
   const signed = await call("/challenge", "", challenge);
   expect(signed.status).toBe(200);
   const proofKey = toHex(
-    await crypto.subtle.digest("SHA-256", enc.encode(`tweetbot-pairing-proof-key-v1\n${code}`)),
+    await crypto.subtle.digest("SHA-256", enc.encode(`tweetbox-pairing-proof-key-v1\n${code}`)),
   );
   const signingKey = await crypto.subtle.importKey(
     "raw",
@@ -54,7 +54,7 @@ test("pairs only the selected account once, tests its relay, and removes just th
     "HMAC",
     signingKey,
     enc.encode(
-      `tweetbot-worker-pairing-v1\nhttps://worker.test\n${user}\n${route_id}\n${management_hash}\n${nonce}`,
+      `tweetbox-worker-pairing-v1\nhttps://worker.test\n${user}\n${route_id}\n${management_hash}\n${nonce}`,
     ),
   );
   expect(await signed.json()).toEqual({ proof: toHex(expected) });
@@ -146,8 +146,8 @@ test("pairing is opt-in and reports the settings version", async () => {
   const enabled = await handle(request, testEnv({ PAIRING_ADMIN_TOKEN: admin }), deps);
   expect(enabled.status).toBe(200);
   expect(await enabled.json()).toEqual({
-    version: 3,
-    x_login: false,
+    version: 4,
+    tweetbox_login: false,
     dm_preview_setup: false,
     dm_preview_login: false,
   });

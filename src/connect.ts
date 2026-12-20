@@ -19,7 +19,7 @@ type NotificationType = (typeof X_NOTIFICATION_TYPES)[number];
  * アプリが ASWebAuthenticationSession で受け取る戻り先。
  * HTTPS の戻り先はアプリの関連ドメインでなければならず、利用者ごとに違う Worker のホストは関連付けられない (ADR-0008)。
  */
-const appCallback = "tweetbot-worker://connect";
+const appCallback = "tweetbox-worker://connect";
 const loginLifetime = 10 * 60_000;
 /**
  * 本人を確かめた後、購読を作ってコードを出すまでの期限。この間は、そのアカウントの購読を片付けで消さない。
@@ -27,7 +27,7 @@ const loginLifetime = 10 * 60_000;
  */
 const processingLease = 5 * 60_000;
 /** ログインを始めたブラウザに置く Cookie。`__Host-` で、この Worker のホストのパス全体だけに付く。 */
-const browserCookie = "__Host-tweetbot-connect";
+const browserCookie = "__Host-tweetbox-connect";
 export const Random = /^[A-Za-z0-9_-]{22,128}$/;
 const TokenReply = z.object({
   access_token: z.string().min(1).max(4096),
@@ -208,13 +208,13 @@ function readStart(
  * アプリがブラウザを開く最初の要求に付ける、管理キーの見出し (ASWebAuthenticationSession の追加の見出し)。
  * `/connect` の URL は誰でも作れるが、この見出しは、管理キーを持つアプリにしか付けられない。
  */
-export const managementKeyHeader = "X-Tweetbot-Management-Key";
+export const managementKeyHeader = "X-Tweetbox-Management-Key";
 
 /**
  * `GET /connect`。ログインを始めて、すぐ X へ送る。
  *
  * 確かめのページは出さない (ADR-0008)。他人の管理キーのハッシュを入れた URL を開かされて X で許可すると、端末に
- * `tweetbot-worker` の戻り先を奪うアプリがあれば、他人がルートを足せる余地が残る (#51、オーナーが受け入れた)。
+ * `tweetbox-worker` の戻り先を奪うアプリがあれば、他人がルートを足せる余地が残る (#51、オーナーが受け入れた)。
  * DM 通知の本文の設定に許可を使う (`dm_preview`) のは、管理キーの見出しが合うときだけにする。合わない URL で許可を持つと、
  * 同じ 1 回の許可で DM の鍵の材料まで他人に渡るため。
  */
@@ -284,13 +284,13 @@ async function finish(
   if (!Random.test(state)) return reject("Bad Request");
   // 上限を超えていても、ログインは読む (始めたアプリへ戻すため)。X へは何も求めない。
   const { login, expired } = await store.takeLogin(state);
-  if (!login) return reject("Start again from Tweetbot.");
+  if (!login) return reject("Start again from Tweetbox.");
   try {
     // ログインを始めたブラウザでなければ断る (RFC 6749 §10.12)。他人が始めたログインの URL を開かされて同意しても、
     // 購読もコードも作らない。この応答はアプリへ戻さない (始めたアプリではないため)。期限切れを戻すのも、この後にする。
     const browser = cookieValue(request, browserCookie);
     if (browser === undefined || (await hex(browser)) !== login.browserHash)
-      return reject("Start again from Tweetbot.");
+      return reject("Start again from Tweetbox.");
     if (expired) return toApp({ state: login.appState, error: "expired" });
     const fail = (error: string) => toApp({ state: login.appState, error });
     const code = url.searchParams.get("code") ?? "";

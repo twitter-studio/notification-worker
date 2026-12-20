@@ -165,7 +165,7 @@ async function stored<T>(env: Env, key: string): Promise<T | undefined> {
 
 /** この Worker が作った購読の tag の頭。 */
 async function ownTag(env: Env): Promise<string> {
-  return `tweetbot-worker-connect-${await store(env).workerID()}`;
+  return `tweetbox-worker-connect-${await store(env).workerID()}`;
 }
 
 async function recorded(env: Env, user: string): Promise<string[]> {
@@ -247,7 +247,7 @@ async function startLogin(
     env,
     x.deps,
   );
-  const cookie = setCookie(started, "__Host-tweetbot-connect");
+  const cookie = setCookie(started, "__Host-tweetbox-connect");
   const authorize = new URL(started.headers.get("Location") ?? "https://invalid.test");
   x.setChallenge(authorize.searchParams.get("code_challenge") ?? "");
   return { started, cookie, authorize, state: authorize.searchParams.get("state") ?? "" };
@@ -267,7 +267,7 @@ function appRedirect(response: Response) {
   expect(response.status).toBe(302);
   const location = new URL(response.headers.get("Location") ?? "");
   expect(`${location.protocol}//${location.host}${location.pathname}`).toBe(
-    "tweetbot-worker://connect",
+    "tweetbox-worker://connect",
   );
   return Object.fromEntries(location.searchParams);
 }
@@ -305,6 +305,39 @@ async function pairWithCode(
   return { route_id, status: connected.status, call };
 }
 
+test("Tweetbox の NotificationTransportTests と同じ接続コードと要求で同じ証明を返す", async () => {
+  const user = "1111111111111111111";
+  const env = connectEnv(user);
+  const code = `tpc_${"C".repeat(43)}`;
+  const lookup = await toHex(code);
+  const managementHash = "d".repeat(64);
+  await store(env).issue({
+    recipient: user,
+    hash: lookup,
+    proofKey: await toHex(`tweetbox-pairing-proof-key-v1\n${code}`),
+    expires: Date.now() + 60_000,
+    managementHash,
+  });
+  const response = await handle(
+    new Request("https://worker.example/v1/pairing/challenge", {
+      method: "POST",
+      body: JSON.stringify({
+        x_user_id: user,
+        route_id: "00000000-0000-4000-a000-000000000001",
+        management_hash: managementHash,
+        nonce: "a".repeat(64),
+        lookup,
+      }),
+    }),
+    env,
+    fakeX({ me: user }).deps,
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    proof: "3a9321e1d5818435e7593145473335dd7017b1c8cfa5668dde6a8fe6cf5007b2",
+  });
+});
+
 describe("connecting with an X login", () => {
   test("sends the owner to X with PKCE, creates only the missing subscriptions, and returns a code bound to the app", async () => {
     const user = "3333333333333333333";
@@ -325,7 +358,7 @@ describe("connecting with an X login", () => {
     expect(login.started.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(login.started.headers.getSetCookie()).toEqual([
       expect.stringMatching(
-        /^__Host-tweetbot-connect=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=600$/,
+        /^__Host-tweetbox-connect=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=600$/,
       ),
     ]);
     expect(login.authorize.origin + login.authorize.pathname).toBe(
@@ -361,7 +394,7 @@ describe("connecting with an X login", () => {
     ]);
     expect(
       sent.every((body) =>
-        /^tweetbot-worker-connect-[a-f0-9]{8}-[a-f0-9]{16}$/.test(String(body.tag)),
+        /^tweetbox-worker-connect-[a-f0-9]{8}-[a-f0-9]{16}$/.test(String(body.tag)),
       ),
     ).toBe(true);
     expect(creations.every((call) => call.authorization === "Bearer user-token")).toBe(true);
@@ -411,7 +444,7 @@ describe("connecting with an X login", () => {
       env,
       x,
       `code=x-code&state=${login.state}`,
-      `__Host-tweetbot-connect=${"Z".repeat(43)}`,
+      `__Host-tweetbox-connect=${"Z".repeat(43)}`,
     );
     expect(response.status).toBe(400);
     expect(response.headers.get("Location")).toBeNull();
@@ -589,8 +622,8 @@ describe("connecting with an X login", () => {
       x.deps,
     );
     expect(await version.json()).toEqual({
-      version: 3,
-      x_login: true,
+      version: 4,
+      tweetbox_login: true,
       dm_preview_setup: true,
       dm_preview_login: true,
     });
@@ -763,7 +796,7 @@ describe("connecting with an X login", () => {
       limited,
       x,
       `code=x-code&state=${login.state}`,
-      `__Host-tweetbot-connect=${"Z".repeat(43)}`,
+      `__Host-tweetbox-connect=${"Z".repeat(43)}`,
     );
     expect(stranger.status).toBe(429);
     expect(stranger.headers.get("Location")).toBeNull();
@@ -803,7 +836,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     const env = connectEnv(user);
     const x = fakeX({
       me: user,
-      existing: [{ event_type: "post.reply.create", tag: "tweetbot-worker-connect-old" }],
+      existing: [{ event_type: "post.reply.create", tag: "tweetbox-worker-connect-old" }],
     });
     await store(env).recordSubscriptions(user, ["100"]);
 
@@ -989,7 +1022,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
         { event_type: "post.reply.create", tag: `${await ownTag(env)}-lost` },
         { event_type: "post.quote.create" },
         // 同じ X アプリを使うほかの Worker が作った購読。
-        { event_type: "post.mention.create", tag: "tweetbot-worker-connect-ffffffff-1234" },
+        { event_type: "post.mention.create", tag: "tweetbox-worker-connect-ffffffff-1234" },
       ],
     });
     await store(env).markUnsure(user);
@@ -1277,7 +1310,7 @@ describe("connecting with DM message previews in one login", () => {
       manager,
       { dm_preview: "1" },
       {
-        "X-Tweetbot-Management-Key": manager,
+        "X-Tweetbox-Management-Key": manager,
       },
     );
     expect(login.authorize.searchParams.get("scope")?.split(" ").sort()).toEqual([
@@ -1340,7 +1373,7 @@ describe("connecting with DM message previews in one login", () => {
     const env = connectEnv(user);
     const x = fakeX({ me: user });
     // 他人が作ったリンク (見出しがない) や、ほかの管理キーの見出しでは、接続はできても、許可は持たない。
-    for (const headers of [{}, { "X-Tweetbot-Management-Key": `tpm_${"L".repeat(43)}` }]) {
+    for (const headers of [{}, { "X-Tweetbox-Management-Key": `tpm_${"L".repeat(43)}` }]) {
       const login = await startLogin(env, x, user, "dm", manager, { dm_preview: "1" }, headers);
       const back = appRedirect(
         await callback(env, x, `code=x-code&state=${login.state}`, login.cookie),
@@ -1363,13 +1396,13 @@ describe("connecting with DM message previews in one login", () => {
     expect(
       appRedirect(await callback(env, x, `code=x-code&state=${owner.state}`, owner.cookie)).code,
     ).toMatch(/^tpc_/);
-    // 4 つ目で、いちばん古いものが外れる。外れたログインで戻ると、Tweetbot からやり直してもらう。
+    // 4 つ目で、いちばん古いものが外れる。外れたログインで戻ると、Tweetbox からやり直してもらう。
     const evicted = await startLogin(env, x, user, "mention", manager);
     for (const key of ["P", "R", "S"])
       await startLogin(env, x, user, "mention", `tpm_${key.repeat(43)}`);
     const response = await callback(env, x, `code=x-code&state=${evicted.state}`, evicted.cookie);
     expect(response.status).toBe(400);
-    expect(await response.text()).toBe("Start again from Tweetbot.");
+    expect(await response.text()).toBe("Start again from Tweetbox.");
   });
 
   test("holds no token when the connection fails after the login", async () => {
@@ -1386,7 +1419,7 @@ describe("connecting with DM message previews in one login", () => {
       manager,
       { dm_preview: "1" },
       {
-        "X-Tweetbot-Management-Key": manager,
+        "X-Tweetbox-Management-Key": manager,
       },
     );
     expect(
@@ -1403,7 +1436,7 @@ describe("connecting with DM message previews in one login", () => {
       manager,
       { dm_preview: "1" },
       {
-        "X-Tweetbot-Management-Key": manager,
+        "X-Tweetbox-Management-Key": manager,
       },
     );
     expect(
@@ -1419,7 +1452,7 @@ describe("connecting with DM message previews in one login", () => {
       manager,
       { dm_preview: "1" },
       {
-        "X-Tweetbot-Management-Key": manager,
+        "X-Tweetbox-Management-Key": manager,
       },
     );
     expect(

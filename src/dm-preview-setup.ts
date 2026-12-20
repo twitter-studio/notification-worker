@@ -18,8 +18,8 @@ import type { RelayDeps } from "./relay";
 import { XUserID } from "./x-activity";
 
 const scopes = dmPreviewScopes;
-const callback = "tweetbot-worker://dm-preview";
-const browserCookie = "__Host-tweetbot-dm-preview";
+const callback = "tweetbox-worker://dm-preview";
+const browserCookie = "__Host-tweetbox-dm-preview";
 const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 const encoder = new TextEncoder();
 const RequestBody = z.strictObject({
@@ -84,8 +84,8 @@ export async function handleDMPreview(
     const ja = /^ja\b/i.test(request.headers.get("Accept-Language") ?? "");
     return new Response(
       ja
-        ? "続けて試したため、受け付けませんでした。1分ほど待ってから、Tweetbotでもう一度お試しください。"
-        : "Too many attempts. Wait a minute, then try again from Tweetbot.",
+        ? "続けて試したため、受け付けませんでした。1分ほど待ってから、Tweetboxでもう一度お試しください。"
+        : "Too many attempts. Wait a minute, then try again from Tweetbox.",
       { status: 429, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } },
     );
   };
@@ -97,8 +97,8 @@ export async function handleDMPreview(
     const ja = /^ja\b/i.test(request.headers.get("Accept-Language") ?? "");
     return new Response(
       ja
-        ? "この設定は、もう始まっているか、期限が切れています。Tweetbotでもう一度お試しください。"
-        : "This setup has already started or expired. Try again from Tweetbot.",
+        ? "この設定は、もう始まっているか、期限が切れています。Tweetboxでもう一度お試しください。"
+        : "This setup has already started or expired. Try again from Tweetbox.",
       { status, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } },
     );
   };

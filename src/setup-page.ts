@@ -25,7 +25,7 @@ export type SetupMessage =
   | "rate_limited"
   | "unavailable";
 
-/** ページの題と説明。名前は Tweetbot の画面に合わせる (Twitter の頃の呼び方)。 */
+/** ページの題と説明。名前は Tweetbox の画面に合わせる (Twitter の頃の呼び方)。 */
 const messages: Record<SetupMessage, { en: [string, string]; ja: [string, string] }> = {
   start: {
     en: [
@@ -38,17 +38,17 @@ const messages: Record<SetupMessage, { en: [string, string]; ja: [string, string
     ],
   },
   ready: {
-    en: ["Webhook Ready", "Twitter verified this Worker. You can now connect from Tweetbot."],
-    ja: ["Webhookを用意しました", "TwitterがこのWorkerを確かめました。Tweetbotから接続できます。"],
+    en: ["Webhook Ready", "Twitter verified this Worker. You can now connect from Tweetbox."],
+    ja: ["Webhookを用意しました", "TwitterがこのWorkerを確かめました。Tweetboxから接続できます。"],
   },
   ready_blocked: {
     en: [
       "Webhook Ready",
-      "Twitter verified this Worker, but Tweetbot cannot connect until you fix X_WEBHOOK_ID below.",
+      "Twitter verified this Worker, but Tweetbox cannot connect until you fix X_WEBHOOK_ID below.",
     ],
     ja: [
       "Webhookを用意しました",
-      "TwitterがこのWorkerを確かめましたが、下のX_WEBHOOK_IDを直すまで、Tweetbotから接続できません。",
+      "TwitterがこのWorkerを確かめましたが、下のX_WEBHOOK_IDを直すまで、Tweetboxから接続できません。",
     ],
   },
   not_valid: {
@@ -153,7 +153,7 @@ const labels = {
     different:
       "X_WEBHOOK_ID is set to a different webhook, and connections use it. Remove X_WEBHOOK_ID or set it to the webhook ID above.",
     invalidSetting:
-      "X_WEBHOOK_ID is not a webhook ID, so Tweetbot cannot connect. Remove X_WEBHOOK_ID or set it to the webhook ID above.",
+      "X_WEBHOOK_ID is not a webhook ID, so Tweetbox cannot connect. Remove X_WEBHOOK_ID or set it to the webhook ID above.",
     others: "Webhooks on your developer app",
     valid: "verified",
     invalid: "not verified",
@@ -168,7 +168,7 @@ const labels = {
     different:
       "X_WEBHOOK_IDに別のWebhookが設定されていて、接続ではそちらを使います。X_WEBHOOK_IDを消すか、上のWebhookのIDにしてください。",
     invalidSetting:
-      "X_WEBHOOK_IDの値がWebhookのIDの形でないので、Tweetbotから接続できません。X_WEBHOOK_IDを消すか、上のWebhookのIDにしてください。",
+      "X_WEBHOOK_IDの値がWebhookのIDの形でないので、Tweetboxから接続できません。X_WEBHOOK_IDを消すか、上のWebhookのIDにしてください。",
     others: "開発者アプリのWebhook",
     valid: "確かめ済み",
     invalid: "確かめられていない",
