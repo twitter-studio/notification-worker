@@ -2,8 +2,6 @@
 
 See [Connect Tweetbox to your Worker](production-setup.md) for initial setup, selecting notification types, adding devices, and disconnecting. See [Deploy to Cloudflare](../README.md#use-the-deploy-to-cloudflare-button) for deployment and the [operations guide](README.md) for monitoring. Development builds follow the same pairing procedure. Match `RELAY_URL` to the relay where the build registered the device.
 
-We retired the CLI that stored user OAuth tokens locally, the CLI for time-limited and ongoing subscriptions, and manual issuance of pairing codes. The [initial setup CLI verification record](../docs/verification/2026-11-05-user-setup-cli.md) preserves historical test results. Do not direct current users to those commands.
-
 ## Rotate keys or remove the integration
 
 - Rotate the relay credential from the app. The old credential becomes invalid immediately. Check the update result for each connected Worker and verify notifications on every device.
