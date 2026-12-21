@@ -74,7 +74,9 @@ For production notifications in Tweetbox, start with [initial setup](ops/product
 
 ## Test with mock events
 
-Mock delivery uses its own `RELAY_TOKEN` secret on the Worker. Configure it with a valid test relay credential through a protected secret input. Mock requests can send real notifications to the associated device. This setting has no effect on X delivery.
+Run `pnpm install --frozen-lockfile` with the Node.js and pnpm versions in `mise.toml`. Mock delivery uses its own `RELAY_TOKEN` secret on the Worker. Configure it with a valid test relay credential through a protected secret input. Mock requests can send real notifications to the associated device. This setting has no effect on X delivery.
+
+Each event in the signed body requires a `route_id` UUID for the account on that device. Use the destination ID from the [connection list](ops/production-setup.md#disconnect-or-stop-notifications) or your local test fixture. A missing or invalid UUID causes the Worker to reject the whole request with HTTP 422 before forwarding any events.
 
 Keep the key only in your uncommitted `.dev.vars` file. Do not print it or include it on a command line, even as `MOCK_WEBHOOK_SECRET=… node …`. Your shell history could retain it.
 
@@ -91,13 +93,13 @@ Keep the key only in your uncommitted `.dev.vars` file. Do not print it or inclu
    ```
 
 3. Set `ENABLE_MOCK_EVENTS` to `"true"` in `wrangler.local.jsonc` and redeploy.
-4. Send a mock event. The script reads the key from `.dev.vars`.
+4. Send a mock event to the HTTPS origin of your own Worker. Use its lowercase hostname without credentials, a port, a path, a query or a fragment. The script reads the key from `.dev.vars` and refuses redirects.
 
    ```sh
-   node --env-file=.dev.vars scripts/send-mock-event.mjs https://<worker-domain> mention
+   node --env-file=.dev.vars scripts/send-mock-event.mjs https://<worker-domain> <route-id> mention
    ```
 
-   Expect `200 {"counts":{"accepted":1}}`. A registered and verified device should receive the notification.
+   Expect `Mock event accepted.` when the Worker reports one acceptance. The script exits with an error otherwise and keeps response bodies private. A registered and verified device should receive the notification.
 5. After testing, set `ENABLE_MOCK_EVENTS` back to `"false"`, redeploy, and delete the secret.
 
    ```sh

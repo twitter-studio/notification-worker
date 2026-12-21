@@ -94,6 +94,8 @@ describe("mock webhook signatures", () => {
       {},
       { events: [] },
       { events: [mockEvent({ kind: "dm" })] },
+      { events: [mockEvent({ route_id: undefined })] },
+      { events: [mockEvent(), mockEvent({ route_id: "12345678-1234-4234-1234-123456789abc" })] },
       { events: [mockEvent({ extra: "x" })] },
       { events: [mockEvent({ post_id: "abc" })] },
       { events: Array.from({ length: 21 }, () => mockEvent()) },
@@ -108,7 +110,10 @@ describe("mock webhook signatures", () => {
 describe("forwarding to the relay API", () => {
   it("sends normalized events to /v1/notifications at RELAY_URL using RELAY_TOKEN", async () => {
     const relay = fakeRelay();
-    const event = mockEvent({ created_at: "2026-11-04T09:00:00+09:00" });
+    const event = mockEvent({
+      route_id: "12345678-1234-4234-8234-123456789ABC",
+      created_at: "2026-11-04T09:00:00+09:00",
+    });
     vi.useFakeTimers({ now: new Date("2026-11-04T00:10:00.000Z"), toFake: ["Date"] });
 
     const response = await postMock({ events: [event] }, { deps: relay.deps });
@@ -123,6 +128,7 @@ describe("forwarding to the relay API", () => {
         redirect: "manual",
         body: {
           event_id: `mock:${event.id}`,
+          route_id: "12345678-1234-4234-8234-123456789abc",
           type: "mention",
           post_id: "1234567890123456789",
           occurred_at: "2026-11-04T00:00:00.000Z",

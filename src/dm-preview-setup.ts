@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { readBody } from "./body";
-import { RelayRouteID } from "./config";
 import {
   base64URL,
   cookieValue,
@@ -13,6 +12,7 @@ import {
   sourceKey,
 } from "./connect";
 import { connectConfig } from "./connect-config";
+import { RelayRouteID } from "./normalize";
 import { pairingStore } from "./pairing-store";
 import type { RelayDeps } from "./relay";
 import { XUserID } from "./x-activity";

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { isEnabled, type RelayConfig, RelayRouteID, type XRelayTarget } from "./config";
+import { isEnabled, type RelayConfig, type XRelayTarget } from "./config";
 import { dmPreviewKeyID, SealedDmPreview } from "./dm-preview";
-import { CLOCK_SKEW_MS, MAX_EVENT_AGE_MS, X_NOTIFICATION_TYPES } from "./normalize";
+import { CLOCK_SKEW_MS, MAX_EVENT_AGE_MS, RelayRouteID, X_NOTIFICATION_TYPES } from "./normalize";
 import { deliveryTargets } from "./pairing-store";
 import { type RelayDeps, sendToRelay } from "./relay";
 import { recordObservation } from "./telemetry";
