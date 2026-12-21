@@ -1,8 +1,16 @@
 # Tweetbox から Worker に接続して通知を受け取る
 
-配置は [README の Deploy to Cloudflare](../README.md#deploy-to-cloudflare-のボタンで配置する)、監視は [運用手順](README.md) を使います。設定の流れは [ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md) に従います。
+初めて配置する場合は、[手順 1](#1-アプリの通知を登録する) から始めます。監視は [運用手順](README.md) を使います。設定の流れは [ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md) に従います。
 
-旧版の Tweetbot を使っている場合は、Tweetbox と中継の準備が整うまで既存の Worker を更新しないでください。更新前に、旧版の全端末・全アカウントの[接続を解除](#接続を解除停止する)し、旧 Worker が作った購読の削除と Queue が空になったことを確認します。更新後は Tweetbox で通知の登録と接続をやり直します。
+## Tweetbot 用の Worker を更新する前に
+
+更新すると購読のタグが変わり、新しい Worker は旧 Worker が作った購読をタグで識別できなくなります。**次の確認が終わるまで、旧 Worker を更新したり、接続記録を削除したりしないでください。**
+
+1. Tweetbot を使っていた全端末で「設定」→「通知」を開き、アカウントごとに Worker との接続を解除します。通知をオフにするだけでは接続と購読が残ります。旧アプリを開けない場合や解除を確認できない場合は、管理者が[旧版の解除手順](https://github.com/twitter-studio/notification-worker/blob/79cc654d1af7e6b068b56888f6bd36cfda0774cb/ops/production-setup.md#接続を解除停止する)に従って対象の接続を確認し、解除します。
+2. 管理者は接続が残っていないことを確かめ、[X の購読一覧](manual-subscription-cleanup.md#対象を確定する)で旧 Worker が作った購読の削除を確認します。手動で作った購読や他の Worker の購読は削除しません。Queue の件数とバイト数がともに 0 であることも確認します。
+3. 各端末の Tweetbot で「設定」→「通知」→「詳細設定」→「この端末の通知の登録を削除」を実行し、成功を確認します。旧アプリを開けない場合や削除を確認できない場合は、管理者に旧登録の扱いを確認してください。
+
+確認が済んだら、管理者は新規配置のボタンを使わず、既存の Worker を Tweetbox 用に更新します。利用者は Tweetbox で[端末の通知を登録](#1-アプリの通知を登録する)し直し、[各端末・アカウントを接続](#3-各端末アカウントを接続する)してテスト通知が届くことを確認します。
 
 ## 1. アプリの通知を登録する
 
