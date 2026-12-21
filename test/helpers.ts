@@ -1,9 +1,29 @@
 import { env } from "cloudflare:workers";
 import { handle } from "../src/app";
+import type { PairingStore } from "../src/pairing-store";
 
 /** Use vitest.config.ts bindings unless replaced by `overrides`. */
 export function testEnv(overrides: Partial<Env> = {}): Env {
   return { ...env, CONNECT_LIMITER: { limit: async () => ({ success: true }) }, ...overrides };
+}
+
+export type PairedRoute = ReturnType<PairingStore["targets"]>[number];
+
+export const pairedDevice = {
+  recipient: "1111111111111111111",
+  routeID: crypto.randomUUID(),
+  token: `tsr_${"D".repeat(43)}`,
+};
+
+export function pairedEnv(routes: PairedRoute[], overrides: Partial<Env> = {}): Env {
+  return testEnv({
+    ENABLE_X_ACTIVITY: "true",
+    PAIRING_ADMIN_TOKEN: `tpa_${"A".repeat(43)}`,
+    PAIRING_ROUTES: {
+      getByName: () => ({ targets: async () => routes }),
+    } as unknown as DurableObjectNamespace<PairingStore>,
+    ...overrides,
+  });
 }
 
 /** Signature headers for mock webhooks. */

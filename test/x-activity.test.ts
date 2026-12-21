@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handle, MAX_BODY_BYTES } from "../src/app";
-import { xRelayTargets } from "../src/config";
 import { handleXQueue, XJobSchema } from "../src/x-queue";
-import { fakeRelay, testEnv } from "./helpers";
+import { fakeRelay, type PairedRoute, pairedDevice, pairedEnv, testEnv } from "./helpers";
 
-const recipient = "1111111111111111111";
+const { recipient } = pairedDevice;
 const secret = "test-x-oauth2-client-secret-0123456789abcdef";
 const canary = "private-content-canary-do-not-log";
-const env = () => testEnv({ ENABLE_X_ACTIVITY: "true" });
+const env = (eventTypes: NonNullable<PairedRoute["eventTypes"]> = ["mention", "reply"]) =>
+  pairedEnv([{ ...pairedDevice, eventTypes }]);
 function event(type = "post.mention.create", now = Date.now()) {
   return {
     data: {
@@ -261,30 +261,38 @@ describe("XAA signatures and request bodies", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const logs = vi.spyOn(console, "log").mockImplementation(() => {});
     const infos = vi.spyOn(console, "info").mockImplementation(() => {});
+    const shortSecret = "test-invalid-event-id-secret";
     expect(
       (
         await post(event(), {
-          environment: testEnv({ ENABLE_X_ACTIVITY: "true", X_OAUTH2_CLIENT_SECRET: "short" }),
+          environment: { ...env(), X_OAUTH2_CLIENT_SECRET: "short" },
         })
       ).status,
     ).toBe(500);
     expect(
       (
         await post(event(), {
-          environment: testEnv({ ENABLE_X_ACTIVITY: "true", X_USER_ID: canary }),
+          environment: { ...env(), X_EVENT_ID_SECRET: shortSecret },
         })
       ).status,
     ).toBe(500);
     expect(
       (
         await post(event(), {
-          environment: testEnv({ ENABLE_X_ACTIVITY: "true", RELAY_URL: canary }),
+          environment: { ...env(), RELAY_URL: canary },
         })
       ).status,
     ).toBe(500);
     expect((await post(event())).status).toBe(200);
     const logged = JSON.stringify([errors.mock.calls, logs.mock.calls, infos.mock.calls]);
-    for (const value of [canary, secret, recipient, env().RELAY_TOKEN, "2222222222222222222"])
+    for (const value of [
+      canary,
+      secret,
+      shortSecret,
+      recipient,
+      pairedDevice.token,
+      "2222222222222222222",
+    ])
       expect(logged).not.toContain(value);
   });
 });
@@ -324,7 +332,7 @@ describe("notification previews", () => {
     });
     await post(payload, {
       relay,
-      environment: testEnv({ ENABLE_X_ACTIVITY: "true", ENABLE_X_NOTIFICATION_PREVIEW: "true" }),
+      environment: { ...env(), ENABLE_X_NOTIFICATION_PREVIEW: "true" },
     });
     const preview = XJobSchema.parse(relay.queued[0]).event.preview;
     expect(preview).toEqual({ author: "example", excerpt: canary, ...expected });
@@ -360,11 +368,7 @@ describe("notification previews", () => {
         },
       },
     };
-    const environment = testEnv({
-      ENABLE_X_ACTIVITY: "true",
-      ENABLE_X_NOTIFICATION_PREVIEW: "true",
-      X_NOTIFICATION_TYPES: "like",
-    });
+    const environment = { ...env(["like"]), ENABLE_X_NOTIFICATION_PREVIEW: "true" };
     expect((await post(input, { relay, environment })).status).toBe(200);
     const job = XJobSchema.parse(relay.queued[0]);
     await handleXQueue(
@@ -399,7 +403,7 @@ describe("notification previews", () => {
     });
     await post(payload, {
       relay,
-      environment: testEnv({ ENABLE_X_ACTIVITY: "true", ENABLE_X_NOTIFICATION_PREVIEW: "true" }),
+      environment: { ...env(), ENABLE_X_NOTIFICATION_PREVIEW: "true" },
     });
     expect(XJobSchema.parse(relay.queued[0]).event.preview).toEqual({
       author: "example",
@@ -422,7 +426,7 @@ describe("notification previews", () => {
     });
     await post(payload, {
       relay,
-      environment: testEnv({ ENABLE_X_ACTIVITY: "true", ENABLE_X_NOTIFICATION_PREVIEW: "true" }),
+      environment: { ...env(), ENABLE_X_NOTIFICATION_PREVIEW: "true" },
     });
     expect(XJobSchema.parse(relay.queued[0]).event.preview).toEqual({
       author: "example",
@@ -467,11 +471,11 @@ describe("notification previews", () => {
       );
     await post(payload, {
       relay: { ...relay, deps: { ...relay.deps, fetch } },
-      environment: testEnv({
-        ENABLE_X_ACTIVITY: "true",
+      environment: {
+        ...env(),
         ENABLE_X_NOTIFICATION_PREVIEW: "true",
         X_PREVIEW_BEARER_TOKEN: bearer,
-      }),
+      },
     });
     expect(fetch).toHaveBeenCalledWith(new URL(lookup), expect.anything());
     expect(XJobSchema.parse(relay.queued[0]).event.preview).toEqual({
@@ -494,10 +498,7 @@ describe("notification previews", () => {
       (
         await post(payload, {
           relay,
-          environment: testEnv({
-            ENABLE_X_ACTIVITY: "true",
-            ENABLE_X_NOTIFICATION_PREVIEW: "true",
-          }),
+          environment: { ...env(), ENABLE_X_NOTIFICATION_PREVIEW: "true" },
         })
       ).status,
     ).toBe(200);
@@ -609,6 +610,7 @@ describe("normalization and retries for allowed events", () => {
     expect(relay.queued).toHaveLength(1);
     const job = XJobSchema.parse(relay.queued[0]);
     expect(job.event).toEqual({
+      route_id: pairedDevice.routeID,
       event_id: expect.stringMatching(/^x2_[A-Za-z0-9_-]{43}$/),
       type,
       post_id: "2222222222222222222",
@@ -778,12 +780,11 @@ describe("follow notification previews", () => {
     const relay = fakeRelay();
     const fetch = vi.fn<typeof globalThis.fetch>();
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    const environment = testEnv({
-      ENABLE_X_ACTIVITY: "true",
-      X_NOTIFICATION_TYPES: "follow",
+    const environment = {
+      ...env(["follow"]),
       ENABLE_X_NOTIFICATION_PREVIEW: String(enabled),
       X_PREVIEW_BEARER_TOKEN: "synthetic-preview-bearer",
-    });
+    };
     const data = {
       ...event("follow.follow").data,
       payload: {
@@ -809,7 +810,8 @@ describe("follow notification previews", () => {
       expect(JSON.stringify(job)).not.toContain(value);
     for (const value of [actor, profile.name, follower.username, image])
       expect(JSON.stringify(info.mock.calls)).not.toContain(value);
-    const { event_id, type, occurred_at, ...fields } = job.event;
+    const { event_id, type, occurred_at, route_id, ...fields } = job.event;
+    expect(route_id).toBe(pairedDevice.routeID);
     expect(type).toBe("follow");
     expect(occurred_at).toBe(data.created_at);
     return { event_id, fields };
@@ -908,8 +910,7 @@ describe("notification type allowlist", () => {
     };
     const relay = fakeRelay();
     const environment = {
-      ...env(),
-      X_NOTIFICATION_TYPES: type,
+      ...env([type]),
       ENABLE_X_NOTIFICATION_PREVIEW: "true",
     };
     expect((await post(input, { relay, environment })).status).toBe(200);
@@ -947,8 +948,7 @@ describe("notification type allowlist", () => {
       },
     };
     const environment = {
-      ...env(),
-      X_NOTIFICATION_TYPES: "like",
+      ...env(["like"]),
       ENABLE_X_NOTIFICATION_PREVIEW: "true",
       ENABLE_X_POST_PREVIEW_LOOKUP: "true",
       X_PREVIEW_BEARER_TOKEN: "synthetic-preview-bearer",
@@ -980,8 +980,7 @@ describe("notification type allowlist", () => {
         },
       };
       const environment = {
-        ...env(),
-        X_NOTIFICATION_TYPES: "like",
+        ...env(["like"]),
         ENABLE_X_NOTIFICATION_PREVIEW: "true",
         ENABLE_X_POST_PREVIEW_LOOKUP: mode === "disabled" ? "false" : "true",
         X_PREVIEW_BEARER_TOKEN: "synthetic-preview-bearer",
@@ -1030,7 +1029,7 @@ describe("notification type allowlist", () => {
       const relay = fakeRelay();
       expect(await (await post(input, { relay })).json()).toEqual({ counts: { dropped: 1 } });
       expect(relay.queued).toHaveLength(0);
-      const environment = { ...env(), X_NOTIFICATION_TYPES: type };
+      const environment = env([type]);
       expect(await (await post(input, { relay, environment })).json()).toEqual({
         counts: { queued: 1 },
       });
@@ -1038,7 +1037,7 @@ describe("notification type allowlist", () => {
       expect(queued.event.type).toBe(type);
       expect(queued.event.post_id).toBe(postID);
       const message = { body: relay.queued[0], attempts: 1, ack: vi.fn(), retry: vi.fn() };
-      await handleXQueue([message], { ...environment, X_NOTIFICATION_TYPES: "" }, relay.deps);
+      await handleXQueue([message], env([]), relay.deps);
       expect(message.ack).toHaveBeenCalledOnce();
       expect(relay.sent).toHaveLength(0);
     },
@@ -1056,7 +1055,7 @@ describe("notification type allowlist", () => {
     "forwards valid follower usernames regardless of profile visibility (%s, %s)",
     async (username, isProtected) => {
       const relay = fakeRelay();
-      const environment = { ...env(), X_NOTIFICATION_TYPES: "follow" };
+      const environment = env(["follow"]);
       const input = {
         data: {
           ...event().data,
@@ -1086,7 +1085,7 @@ describe("notification type allowlist", () => {
   );
 
   it.each([0, 2])(
-    "preserves the event ID if a legacy relay rejects follower usernames after %s transient failures",
+    "preserves follower details across %s transient failures and stops when the relay returns 422",
     async (failures) => {
       const relay = fakeRelay([
         ...Array.from(
@@ -1098,9 +1097,8 @@ describe("notification type allowlist", () => {
             }),
         ),
         new Response(null, { status: 422 }),
-        Response.json({}, { status: 202 }),
       ]);
-      const environment = { ...env(), X_NOTIFICATION_TYPES: "follow" };
+      const environment = env(["follow"]);
       const input = {
         data: {
           ...event().data,
@@ -1115,28 +1113,21 @@ describe("notification type allowlist", () => {
       const message = { body: relay.queued[0], attempts: 6, ack: vi.fn(), retry: vi.fn() };
       await handleXQueue([message], environment, relay.deps);
       const event_id = XJobSchema.parse(relay.queued[0]).event.event_id;
-      expect(relay.sent).toHaveLength(failures + 2);
-      expect(relay.sent[failures]?.body).toMatchObject({
-        type: "follow",
-        event_id,
-        follower_username: "ExampleUser",
-      });
-      expect(relay.sent.at(-1)?.body).toMatchObject({ type: "follow", event_id });
-      expect(relay.sent.at(-1)?.body).not.toHaveProperty("follower_username");
+      expect(relay.sent).toHaveLength(failures + 1);
+      for (const { body } of relay.sent)
+        expect(body).toMatchObject({
+          type: "follow",
+          event_id,
+          follower_username: "ExampleUser",
+        });
+      expect(message.retry).not.toHaveBeenCalled();
       expect(message.ack).toHaveBeenCalledOnce();
     },
   );
 
   it("deduplicates X Chat retries and distinguishes adjacent Snowflake IDs", async () => {
     const relay = fakeRelay();
-    const environment = {
-      ...env(),
-      X_RELAY_ROUTES: JSON.stringify({
-        [recipient]: [
-          { route_id: crypto.randomUUID(), relay_token: env().RELAY_TOKEN, event_types: ["dm"] },
-        ],
-      }),
-    };
+    const environment = env(["dm"]);
     const chat = event("chat.received").data;
     const deliver = (id: string, event_uuid: string) =>
       post(
@@ -1191,15 +1182,10 @@ describe("notification type allowlist", () => {
     ]);
     const routeA = "00000000-0000-4000-8000-000000000001";
     const routeB = "00000000-0000-4000-8000-000000000002";
-    const environment = {
-      ...env(),
-      X_RELAY_ROUTES: JSON.stringify({
-        [recipient]: [{ route_id: routeA, relay_token: env().RELAY_TOKEN, event_types: ["dm"] }],
-        [original]: [
-          { route_id: routeB, relay_token: `tsr_${"b".repeat(43)}`, event_types: ["dm"] },
-        ],
-      }),
-    };
+    const environment = pairedEnv([
+      { ...pairedDevice, routeID: routeA, eventTypes: ["dm"] },
+      { recipient: original, routeID: routeB, token: `tsr_${"b".repeat(43)}`, eventTypes: ["dm"] },
+    ]);
     const message_create = {
       target: { recipient_id: recipient },
       sender_id: actor,
@@ -1264,24 +1250,12 @@ describe("notification type allowlist", () => {
       Response.json({}, { status: 202 }),
       Response.json({}, { status: 202 }),
     ]);
-    const route = {
-      route_id: crypto.randomUUID(),
-      relay_token: env().RELAY_TOKEN,
-      event_types: ["dm"],
-    };
+    const route: PairedRoute = { ...pairedDevice, eventTypes: ["dm"] };
     const key = new Uint8Array(32).fill(7);
     const encodedKey = btoa(String.fromCharCode(...key)).replace(/=+$/, "");
-    const enabled = {
-      ...env(),
-      X_RELAY_ROUTES: JSON.stringify({ [recipient]: [{ ...route, dm_preview_key: encodedKey }] }),
-    };
-    const disabled = { ...enabled, X_RELAY_ROUTES: JSON.stringify({ [recipient]: [route] }) };
-    const rotated = {
-      ...enabled,
-      X_RELAY_ROUTES: JSON.stringify({
-        [recipient]: [{ ...route, dm_preview_key: "A".repeat(43) }],
-      }),
-    };
+    const enabled = pairedEnv([{ ...route, dmPreviewKey: encodedKey }]);
+    const disabled = pairedEnv([route]);
+    const rotated = pairedEnv([{ ...route, dmPreviewKey: "A".repeat(43) }]);
     const input = {
       data: {
         ...event("dm.received").data,
@@ -1324,14 +1298,14 @@ describe("notification type allowlist", () => {
         cryptoKey,
         bytes.slice(12),
       );
-    const plain = await decrypt(route.route_id);
+    const plain = await decrypt(route.routeID);
     expect(JSON.parse(new TextDecoder().decode(plain))).toEqual({
       kind: "legacy",
       excerpt: canary,
       occurred_at: job.event.occurred_at,
     });
     await expect(decrypt(crypto.randomUUID())).rejects.toThrow();
-    await expect(decrypt(route.route_id, original)).rejects.toThrow();
+    await expect(decrypt(route.routeID, original)).rejects.toThrow();
     const message = { body: job, attempts: 1, ack: vi.fn(), retry: vi.fn() };
     await handleXQueue([message], enabled, relay.deps);
     await handleXQueue([message], disabled, relay.deps);
@@ -1352,19 +1326,14 @@ describe("notification type allowlist", () => {
       const relay = fakeRelay();
       const key = new Uint8Array(32).fill(7);
       const routeID = crypto.randomUUID();
-      const environment = {
-        ...env(),
-        X_RELAY_ROUTES: JSON.stringify({
-          [recipient]: [
-            {
-              route_id: routeID,
-              relay_token: env().RELAY_TOKEN,
-              event_types: ["dm"],
-              dm_preview_key: btoa(String.fromCharCode(...key)).replace(/=+$/, ""),
-            },
-          ],
-        }),
-      };
+      const environment = pairedEnv([
+        {
+          ...pairedDevice,
+          routeID,
+          eventTypes: ["dm"],
+          dmPreviewKey: btoa(String.fromCharCode(...key)).replace(/=+$/, ""),
+        },
+      ]);
       const chat = {
         sender_id: actor,
         conversation_id: `${recipient}${separator}${actor}`,
@@ -1412,60 +1381,24 @@ describe("notification type allowlist", () => {
   );
 });
 
-describe("DM preview delivery settings", () => {
-  it("disables only invalid or reused keys while preserving delivery routes", () => {
-    const duplicate = "A".repeat(43);
-    const valid = `${"B".repeat(42)}A`;
-    const keys = [duplicate, duplicate, "invalid", valid];
-    const routes = keys.map((dm_preview_key, index) => ({
-      route_id: crypto.randomUUID(),
-      relay_token: `tsr_${String(index).repeat(43)}`,
-      event_types: ["dm"],
-      dm_preview_key,
-    }));
-    const targets = xRelayTargets({
-      ...env(),
-      X_RELAY_ROUTES: JSON.stringify({ [recipient]: routes }),
-    });
-    expect(targets.map((target) => target.routeID)).toEqual(routes.map((route) => route.route_id));
-    expect(targets.map((target) => target.dmPreviewKey)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      valid,
-    ]);
-  });
-});
-
 describe("multi-device delivery by X account", () => {
   const other = "4444444444444444444";
-  const phone = {
-    relay_token: `tsr_${"A".repeat(43)}`,
-    route_id: "123e4567-e89b-42d3-a456-426614174000",
-  };
+  const phone = pairedDevice;
   const tablet = {
-    relay_token: `tsr_${"B".repeat(43)}`,
-    route_id: "123e4567-e89b-42d3-a456-426614174001",
+    recipient,
+    token: `tsr_${"B".repeat(43)}`,
+    routeID: crypto.randomUUID(),
   };
   const otherAccountOnPhone = {
-    relay_token: phone.relay_token,
-    route_id: "123e4567-e89b-42d3-a456-426614174002",
+    recipient: other,
+    token: phone.token,
+    routeID: crypto.randomUUID(),
   };
-  const routes = { [recipient]: [phone, tablet], [other]: [otherAccountOnPhone] };
-  const environment = (value: unknown = routes) =>
-    testEnv({
-      ENABLE_X_ACTIVITY: "true",
-      X_USER_ID: "",
-      RELAY_TOKEN: "",
-      X_RELAY_ROUTES: JSON.stringify(value),
-    });
+  const routes = [phone, tablet, otherAccountOnPhone];
 
   it("delivers only to the signed recipient's devices and isolates other accounts on the same device", async () => {
     const relay = fakeRelay();
-    const configured = environment({
-      ...routes,
-      [recipient]: [{ ...phone, route_id: phone.route_id.toUpperCase() }, tablet],
-    });
+    const configured = pairedEnv(routes);
     const first = await post(event(), { environment: configured, relay });
     expect(await first.json()).toEqual({ counts: { queued: 2 } });
     const second = event("post.reply.create");
@@ -1476,7 +1409,7 @@ describe("multi-device delivery by X account", () => {
     });
 
     const queued = JSON.stringify(relay.queued);
-    for (const privateValue of [recipient, other, phone.relay_token, tablet.relay_token, canary])
+    for (const privateValue of [recipient, other, phone.token, tablet.token, canary])
       expect(queued).not.toContain(privateValue);
     const jobs = relay.queued.map((body) => ({ body, attempts: 1, ack: vi.fn(), retry: vi.fn() }));
     await handleXQueue(jobs, configured, relay.deps);
@@ -1484,8 +1417,8 @@ describe("multi-device delivery by X account", () => {
     expect(relay.sent).toEqual(
       [phone, tablet, otherAccountOnPhone].map((destination) =>
         expect.objectContaining({
-          authorization: `Bearer ${destination.relay_token}`,
-          body: expect.objectContaining({ route_id: destination.route_id }),
+          authorization: `Bearer ${destination.token}`,
+          body: expect.objectContaining({ route_id: destination.routeID }),
         }),
       ),
     );
@@ -1496,56 +1429,71 @@ describe("multi-device delivery by X account", () => {
 
   it("drops stale jobs only for the device whose credential changed", async () => {
     const relay = fakeRelay();
-    await post(event(), { environment: environment(), relay });
+    await post(event(), { environment: pairedEnv(routes), relay });
     const jobs = relay.queued.map((body) => ({ body, attempts: 1, ack: vi.fn(), retry: vi.fn() }));
     await handleXQueue(
       jobs,
-      environment({ [recipient]: [phone, { ...tablet, relay_token: `tsr_${"C".repeat(43)}` }] }),
+      pairedEnv([phone, { ...tablet, token: `tsr_${"C".repeat(43)}` }]),
       relay.deps,
     );
     expect(jobs.every((job) => job.ack.mock.calls.length === 1)).toBe(true);
     expect(relay.sent).toHaveLength(1);
-    expect(relay.sent[0]?.body).toMatchObject({ route_id: phone.route_id });
+    expect(relay.sent[0]?.body).toMatchObject({ route_id: phone.routeID });
   });
 
   it("keeps earlier notifications on the original device when switching to multiple destinations", async () => {
     const relay = fakeRelay();
-    const legacy = testEnv({ ENABLE_X_ACTIVITY: "true", RELAY_TOKEN: phone.relay_token });
-    expect((await post(event(), { environment: legacy, relay })).status).toBe(200);
+    expect((await post(event(), { environment: pairedEnv([phone]), relay })).status).toBe(200);
     expect(relay.queued).toHaveLength(1);
     const body = XJobSchema.parse(relay.queued[0]);
-    expect(body.event).not.toHaveProperty("route_id");
+    expect(body.event.route_id).toBe(phone.routeID);
 
     const original = { body, attempts: 1, ack: vi.fn(), retry: vi.fn() };
-    await handleXQueue([original], environment(), relay.deps);
+    await handleXQueue([original], pairedEnv(routes), relay.deps);
     expect(original.ack).toHaveBeenCalledOnce();
     expect(relay.sent).toHaveLength(1);
     expect(relay.sent[0]).toMatchObject({
-      authorization: `Bearer ${phone.relay_token}`,
-      body: { event_id: body.event.event_id, route_id: phone.route_id },
+      authorization: `Bearer ${phone.token}`,
+      body: { event_id: body.event.event_id, route_id: phone.routeID },
     });
 
     const removed = { body, attempts: 1, ack: vi.fn(), retry: vi.fn() };
-    await handleXQueue(
-      [removed],
-      environment({ [recipient]: [tablet], [other]: [otherAccountOnPhone] }),
-      relay.deps,
-    );
+    await handleXQueue([removed], pairedEnv([tablet, otherAccountOnPhone]), relay.deps);
     expect(removed.ack).toHaveBeenCalledOnce();
     expect(relay.sent).toHaveLength(1);
   });
 
-  it("rejects ambiguous destinations", async () => {
+  it("fails closed when pairing is unavailable even if mock delivery is configured", async () => {
     const relay = fakeRelay();
-    for (const value of [
-      {},
-      { [recipient]: [] },
-      { [recipient]: [phone, { ...tablet, route_id: phone.route_id }] },
-      { [recipient]: [phone, { ...tablet, relay_token: phone.relay_token }] },
-    ]) {
-      expect((await post(event(), { environment: environment(value), relay })).status).toBe(500);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const missingBinding = env();
+    delete missingBinding.PAIRING_ROUTES;
+    for (const environment of [missingBinding, { ...env(), PAIRING_ADMIN_TOKEN: canary }]) {
+      expect((await post(event(), { environment, relay })).status).toBe(500);
     }
     expect(relay.queued).toEqual([]);
+    expect(relay.sent).toEqual([]);
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(canary);
+  });
+
+  it("drops events when the pairing store is empty even if mock delivery is configured", async () => {
+    const relay = fakeRelay();
+    const response = await post(event(), { environment: pairedEnv([]), relay });
+    expect(await response.json()).toEqual({ counts: { dropped: 1 } });
+    expect(relay.queued).toEqual([]);
+  });
+
+  it("queues only one job for paired routes sharing a route ID or account credential", async () => {
+    for (const duplicate of [
+      { ...tablet, routeID: phone.routeID },
+      { ...tablet, token: phone.token },
+    ]) {
+      const relay = fakeRelay();
+      const response = await post(event(), { environment: pairedEnv([phone, duplicate]), relay });
+      expect(await response.json()).toEqual({ counts: { queued: 1 } });
+      expect(relay.queued).toHaveLength(1);
+      expect(XJobSchema.parse(relay.queued[0]).event.route_id).toBe(phone.routeID);
+    }
   });
 });
 
@@ -1554,19 +1502,18 @@ describe("DM sender", () => {
   const image = "https://pbs.twimg.com/profile_images/1/example_normal.jpg";
   const key = new Uint8Array(32).fill(9);
   const routeID = crypto.randomUUID();
-  const route = (withKey = true) => ({
-    route_id: routeID,
-    relay_token: env().RELAY_TOKEN,
-    event_types: ["dm"],
-    ...(withKey ? { dm_preview_key: btoa(String.fromCharCode(...key)).replace(/=+$/, "") } : {}),
+  const route = (withKey = true): PairedRoute => ({
+    ...pairedDevice,
+    routeID,
+    eventTypes: ["dm"],
+    ...(withKey ? { dmPreviewKey: btoa(String.fromCharCode(...key)).replace(/=+$/, "") } : {}),
   });
-  const environment = (overrides: Record<string, string> = {}, withKey = true) => ({
-    ...env(),
-    ENABLE_X_NOTIFICATION_PREVIEW: "true",
-    X_PREVIEW_BEARER_TOKEN: "synthetic-preview-bearer",
-    X_RELAY_ROUTES: JSON.stringify({ [recipient]: [route(withKey)] }),
-    ...overrides,
-  });
+  const environment = (overrides: Partial<Env> = {}, routes = [route()]) =>
+    pairedEnv(routes, {
+      ENABLE_X_NOTIFICATION_PREVIEW: "true",
+      X_PREVIEW_BEARER_TOKEN: "synthetic-preview-bearer",
+      ...overrides,
+    });
   const legacy = {
     data: {
       ...event("dm.received").data,
@@ -1686,7 +1633,7 @@ describe("DM sender", () => {
   it.each([
     ["previews are disabled", environment({ ENABLE_X_NOTIFICATION_PREVIEW: "false" })],
     ["the token is missing", environment({ X_PREVIEW_BEARER_TOKEN: "" })],
-    ["the preview key is missing", environment({}, false)],
+    ["the preview key is missing", environment({}, [route(false)])],
   ])("skips sender lookup when %s", async (_name, env) => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(profile());
     await deliver(legacy, env, fetch);
@@ -1810,23 +1757,21 @@ describe("DM sender", () => {
   it("looks up the sender once and includes details only for routes with keys", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => profile());
     const relay = fakeRelay();
-    const plainRoute = {
-      route_id: crypto.randomUUID(),
-      relay_token: `tsr_${"P".repeat(43)}`,
-      event_types: ["dm"],
+    const plainRoute: PairedRoute = {
+      recipient,
+      routeID: crypto.randomUUID(),
+      token: `tsr_${"P".repeat(43)}`,
+      eventTypes: ["dm"],
     };
     await post(legacy, {
       relay: { ...relay, deps: { ...relay.deps, fetch } },
-      environment: {
-        ...environment(),
-        X_RELAY_ROUTES: JSON.stringify({ [recipient]: [route(), plainRoute] }),
-      },
+      environment: environment({}, [route(), plainRoute]),
     });
     expect(fetch).toHaveBeenCalledOnce();
     const jobs = relay.queued.map((job) => XJobSchema.parse(job));
     expect(jobs.filter((job) => job.event.dm_preview !== undefined)).toHaveLength(1);
     expect(
-      jobs.find((job) => job.event.route_id === plainRoute.route_id)?.event.dm_preview,
+      jobs.find((job) => job.event.route_id === plainRoute.routeID)?.event.dm_preview,
     ).toBeUndefined();
   });
 

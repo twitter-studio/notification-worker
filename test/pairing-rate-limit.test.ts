@@ -59,7 +59,7 @@ describe("pre-authentication rate limits on the pairing API", () => {
     "/v1/pairing/settings",
     "/v1/pairing/disconnect",
     "/v1/pairing/routes",
-    "/v1/pairing/codes",
+    "/v1/pairing/test",
     "/v1/pairing/revoke",
     "/v1/pairing/dm-preview/start",
     "/v1/pairing/dm-preview/status",

@@ -21,7 +21,6 @@ export default defineConfig({
           ENABLE_MOCK_EVENTS: "true",
           X_OAUTH2_CLIENT_SECRET: "test-x-oauth2-client-secret-0123456789abcdef",
           X_EVENT_ID_SECRET: "test-event-id-secret-0123456789abcdef",
-          X_USER_ID: "1111111111111111111",
         },
       },
     }),

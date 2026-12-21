@@ -29,7 +29,6 @@
     "ALLOWED_X_USER_IDS": ""
     // Omit optional variables because the deployment form requires every field (#59). Add them as
     // needed.
-    // X_USER_ID: ID of the X user who granted OAuth access for a manually configured destination.
     // X_WEBHOOK_ID: Webhook for new subscriptions. Defaults to the webhook registered via /setup.
   },
   "queues": {

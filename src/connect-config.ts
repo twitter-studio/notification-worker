@@ -59,11 +59,6 @@ export function setupConfig(env: Env): SetupConfig | undefined {
   return { clientID, clientSecret, bearer, allowed, limiter };
 }
 
-/**
- * For X login, prefer X_WEBHOOK_ID when set and otherwise use the ID saved by /setup. If any
- * setting is missing, return undefined to hide /connect and leave only the pairing code flow
- * available.
- */
 export async function connectConfig(
   env: Env,
   store: ReturnType<typeof pairingStore>,
