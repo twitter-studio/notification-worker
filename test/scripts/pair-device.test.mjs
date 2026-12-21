@@ -88,7 +88,7 @@ test("rejects incomplete and malformed route lists without printing any connecti
     { ...route, connected_at: "2026-02-30T00:00:00.000Z" },
     null,
   ]) {
-    const result = list([route, invalid]);
+    const result = list([{ ...route, route_id: "12345678-1234-4234-8234-123456789abd" }, invalid]);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.equal(
@@ -96,6 +96,13 @@ test("rejects incomplete and malformed route lists without printing any connecti
       "Invalid connection list. Use the CLI matching the deployed Worker.\n",
     );
   }
+});
+
+test("rejects duplicate destination IDs even across distinct accounts", () => {
+  const result = list([route, { ...route, x_user_id: "124" }]);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /^Invalid connection list\./);
 });
 
 test("allows admins to revoke just the specified destination", () => {

@@ -56,11 +56,16 @@ try {
   });
   if (list && response.status === 200) {
     const result = await response.json().catch(() => null);
-    if (!Array.isArray(result?.routes) || !result.routes.every(validRoute)) {
+    const routes = result?.routes;
+    if (
+      !Array.isArray(routes) ||
+      !routes.every(validRoute) ||
+      new Set(routes.map((route) => route.route_id)).size !== routes.length
+    ) {
       process.stderr.write("Invalid connection list. Use the CLI matching the deployed Worker.\n");
       process.exitCode = 1;
     } else {
-      process.stdout.write(result.routes.map(formatRoute).join(""));
+      process.stdout.write(routes.map(formatRoute).join(""));
     }
   } else if (action === "revoke" && response.status === 204) {
     process.stdout.write("Connection removed.\n");
