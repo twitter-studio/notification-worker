@@ -41,6 +41,8 @@ async function fixture() {
   await store.issue({
     recipient: owner,
     hash: code,
+    managementHash: hash,
+    eventTypes: ["mention", "reply"],
     proofKey: "a".repeat(64),
     expires: Date.now() + 600_000,
   });

@@ -10,8 +10,6 @@ const configured = () =>
     ENABLE_X_ACTIVITY: "true",
     ALLOWED_X_USER_IDS: user,
     X_OAUTH2_CLIENT_ID: "test-client",
-    RELAY_TOKEN: "",
-    X_USER_ID: "",
   });
 const grant = (): Authorization => ({
   refreshToken: "test-old-refresh",

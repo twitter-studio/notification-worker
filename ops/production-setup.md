@@ -24,7 +24,7 @@ Prepare an X developer app. Use [Deploy to Cloudflare](../README.md#use-the-depl
 | `PAIRING_ROUTES`         | Durable Object | Records of app-connected destinations and webhooks                                                                      |
 | `CONNECT_LIMITER`        | Rate Limiting  | Per-source rate limit with a namespace separate from other Workers                                                      |
 
-See the [README](../README.md#use-the-deploy-to-cloudflare-button) for how to generate `PAIRING_ADMIN_TOKEN` and `X_EVENT_ID_SECRET`. Keep secrets out of logs and chat. Leave `X_RELAY_ROUTES`, `X_USER_ID`, `RELAY_TOKEN`, and `X_NOTIFICATION_TYPES` unset for new notification connections. Set the optional `X_WEBHOOK_ID` variable only to select an existing webhook explicitly. Normally the Worker uses the record from `/setup`.
+See the [README](../README.md#use-the-deploy-to-cloudflare-button) for how to generate `PAIRING_ADMIN_TOKEN` and `X_EVENT_ID_SECRET`. Keep secrets out of logs and chat. Set the optional `X_WEBHOOK_ID` variable only to select an existing webhook explicitly. Normally the Worker uses the record from `/setup`.
 
 Add `https://<worker-domain>/oauth/callback` to the callback URLs for the X app. Open `https://<worker-domain>/setup` in your browser to set up the webhook.
 
@@ -65,11 +65,14 @@ node scripts/pair-device.mjs list https://<worker-domain>
 node scripts/pair-device.mjs revoke https://<worker-domain> <destination-id>
 ```
 
-## Manual destinations and subscriptions
+## Upgrade from manual destinations
 
-If your Worker uses manual destinations, store their credentials in Worker secrets. A new connection returns 409 if it duplicates a destination ID or uses the same relay credential for the same account. Before changing a manual destination, back up the configuration to protected storage and obtain owner approval for the change and any delivery pause. Preserve unrelated destinations, update the configuration used for future deployments, and verify delivery after the change.
+X delivery now uses only connections stored by the Worker. New connections require X sign-in from Tweetbox. Existing app connections continue to work. Restart any unfinished sign-in that reports an expired session.
 
-When removing the last manual destination, clear `X_RELAY_ROUTES`, `X_USER_ID`, `RELAY_TOKEN`, and `X_NOTIFICATION_TYPES` together. An empty object (`{}`) in `X_RELAY_ROUTES` is invalid. Removing only that secret can reactivate a single destination configured through `X_USER_ID` and `RELAY_TOKEN`.
+1. On the previous version, inventory manual destinations, notification types and X subscriptions privately. Confirm that the relay accepts follower usernames, names and images. The Worker treats a relay 422 as a permanent rejection.
+2. Pause new events at the source and leave the old queue consumer running. Check that the queue has no pending or delayed deliveries and no messages in flight. Jobs without a route ID cannot be delivered after the upgrade.
+3. Remove the manual destinations on the previous version. Clear `X_RELAY_ROUTES`, `X_USER_ID`, `X_NOTIFICATION_TYPES` and the old delivery `RELAY_TOKEN` together to avoid reactivating a single destination. Only mock tests use `RELAY_TOKEN` now.
+4. Connect each affected account and device from Tweetbox. Verify its notification types, DM preview settings and test delivery. Recheck queue drain before upgrading. Resume events and verify delivery for each device. Without a connection, unused authorizations and Worker-owned subscriptions can be removed by scheduled cleanup.
 
 Manual X subscriptions can continue to deliver events and incur charges even if you filter notifications in the app. Follow [Stop manual subscriptions and verify failed deletions](manual-subscription-cleanup.md) to identify and remove only the intended subscriptions.
 
@@ -99,7 +102,7 @@ When you enter the URL, select notification types, and connect in Tweetbox, the 
 5. Using the account owner's token, it creates missing subscriptions for the selected types without an expiration and records each immediately. The `tag` is `tweetbox-worker-connect-<worker-marker>-<attempt-marker>`. The Worker marker is a random value initialized once in the Worker's Durable Object. The 49-character tag fits within X's 200-character limit. The Worker reuses owner-created manual subscriptions without recording them. It reuses and records subscriptions created by other connections on the same Worker. If creation is uncertain (missing or unreadable response, or 5xx), the Worker fetches the list again to verify. On a conflict (409), it uses the listed subscription. If an intermediate step fails, it removes the subscriptions created by this attempt and reports failure to the app. The process from subscription creation through code issuance has a four-minute deadline.
 6. It issues a pairing code for the account and returns to the app via `tweetbox-worker://connect`. Only the management key from the initiating app can redeem the code. Reissuing a code from the same app for the same account invalidates the previous code but preserves codes for other devices. Each account can hold up to four codes. Additional codes invalidate the oldest first. The selection defines the connected destination's notification types. Reconnecting replaces the previous set, so Tweetbox sends every type you want to receive.
 
-The Worker deletes its own subscriptions using the app-only bearer token once the account has no connected destinations, valid unused codes, or verified sign-ins in progress. Starting sign-in or returning from X alone does not count. Manual destinations for the same account prevent deletion.
+The Worker deletes its own subscriptions using the app-only bearer token once the account has no connected destinations, valid unused codes, or verified sign-ins in progress. Starting sign-in or returning from X alone does not count.
 
 Scheduled cleanup (`triggers.crons`) retries unconfirmed deletions and removes subscriptions left by incomplete connections. [Verify removal in the subscription list](manual-subscription-cleanup.md#identify-the-subscriptions) before shutting down. Repeated failures for an account double the retry interval from five minutes up to one day. For accounts where creation began, cleanup searches the subscription list for this Worker's tag and records matches. This finds subscriptions left by an interrupted operation. The search spans all webhooks so it can recover subscriptions after a webhook change. A distinct Worker marker protects other Workers' subscriptions on the same X app. Because X may take time to list a new subscription, the Worker repeats the search for up to one hour from the start of creation.
 

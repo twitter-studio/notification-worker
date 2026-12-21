@@ -1,11 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import {
-  defaultNotificationTypes,
-  manualDmPreviewKeys,
-  relayEndpoint,
-  type XRelayTarget,
-  xRelayTargets,
-} from "./config";
+import { ConfigError, defaultNotificationTypes, relayEndpoint, type XRelayTarget } from "./config";
 import type { DMPreviewSession } from "./dm-preview-setup";
 import type { X_NOTIFICATION_TYPES } from "./normalize";
 import { type Authorization, refreshAuthorization } from "./x-oauth";
@@ -65,7 +59,7 @@ export type StoredRoute = PairingRoute & {
 };
 /** Pending X login. Keep the PKCE verifier inside the Worker. */
 export type Login = {
-  oauthScopes?: string[];
+  oauthScopes: string[];
   state: string;
   verifier: string;
   /**
@@ -122,12 +116,12 @@ type Code = {
    * Only the initiating app's management key can redeem a code from X login (app-side PKCE).
    * Leaking a code through a custom URL scheme or logs cannot add a route without the key.
    */
-  managementHash?: string;
+  managementHash: string;
   /**
    * Initialize the paired route with the event types selected during X login to match its
    * subscriptions.
    */
-  eventTypes?: NotificationType[];
+  eventTypes: NotificationType[];
   usedBy?: Reservation;
   reservations?: Reservation[];
 };
@@ -139,9 +133,6 @@ declare global {
   }
 }
 
-/** Manual destinations for route conflict checks, including keys before deduplication. */
-type ManualRoutes = { tokens: { recipient: string; token: string }[]; dmPreviewKeys: string[] };
-
 /**
  * Evaluate a route change without saving it. Isolate collision and rate checks for testing because
  * tests cannot control the Durable Object's env or clock.
@@ -149,7 +140,6 @@ type ManualRoutes = { tokens: { recipient: string; token: string }[]; dmPreviewK
 export function applyRouteChanges(
   route: StoredRoute,
   others: StoredRoute[],
-  manual: ManualRoutes,
   changes: RouteChanges,
   now: number,
 ):
@@ -162,12 +152,9 @@ export function applyRouteChanges(
   // Reusing a key would make device ownership ambiguous.
   if (
     (changes.token !== undefined &&
-      [...manual.tokens, ...others].some(
-        (item) => item.recipient === route.recipient && item.token === changes.token,
-      )) ||
+      others.some((item) => item.recipient === route.recipient && item.token === changes.token)) ||
     (typeof changes.dmPreviewKey === "string" &&
-      (manual.dmPreviewKeys.includes(changes.dmPreviewKey) ||
-        others.some((item) => item.dmPreviewKey === changes.dmPreviewKey)))
+      others.some((item) => item.dmPreviewKey === changes.dmPreviewKey))
   )
     return { kind: "conflict" };
   const next: StoredRoute = { ...route };
@@ -249,11 +236,9 @@ export class PairingStore extends DurableObject<Env> {
     const allowed = new Set(
       (this.env.ALLOWED_X_USER_IDS ?? "").split(",").map((value) => value.trim()),
     );
-    const manual = new Set(xRelayTargets(this.env, true).map((target) => target.recipient));
     const grants = this.authorizations();
     for (const recipient of Object.keys(grants)) {
-      if (!allowed.has(recipient) || (!manual.has(recipient) && !this.inUse(recipient, Date.now())))
-        delete grants[recipient];
+      if (!allowed.has(recipient) || !this.inUse(recipient, Date.now())) delete grants[recipient];
     }
     this.ctx.storage.kv.put("x_authorizations", grants);
     if (this.env.ENABLE_X_ACTIVITY !== "true") return;
@@ -506,13 +491,11 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   private read(): State {
-    return this.ctx.storage.kv.get<State>("pairing") ?? { codes: [], routes: [] };
+    const state = this.ctx.storage.kv.get<State>("pairing") ?? { codes: [], routes: [] };
+    state.codes = state.codes.filter((code) => code.managementHash !== undefined);
+    return state;
   }
 
-  /**
-   * Replace the previous pairing code for this account. For X login, replace only codes issued to
-   * the same app so two devices can pair concurrently. Return false if issuance fails.
-   */
   issue(code: Code): boolean {
     return this.ctx.storage.transactionSync(() => {
       // Block issuance during cleanup to avoid pairing a device that needs a subscription being
@@ -526,13 +509,9 @@ export class PairingStore extends DurableObject<Env> {
       );
       // Evict oldest codes first so repeated X logins with changing management keys cannot fill the
       // global quota for one account.
-      if (code.managementHash !== undefined) {
-        const bound = state.codes.filter(
-          (entry) => entry.recipient === code.recipient && entry.managementHash !== undefined,
-        );
-        const excess = bound.slice(0, Math.max(0, bound.length - (loginCodesPerAccount - 1)));
-        state.codes = state.codes.filter((entry) => !excess.includes(entry));
-      }
+      const bound = state.codes.filter((entry) => entry.recipient === code.recipient);
+      const excess = bound.slice(0, Math.max(0, bound.length - (loginCodesPerAccount - 1)));
+      state.codes = state.codes.filter((entry) => !excess.includes(entry));
       if (state.codes.length >= 8) return false;
       state.codes.push(code);
       this.ctx.storage.kv.put("pairing", state);
@@ -553,7 +532,7 @@ export class PairingStore extends DurableObject<Env> {
       );
       if (
         !code ||
-        (code.managementHash !== undefined && code.managementHash !== managementHash) ||
+        code.managementHash !== managementHash ||
         (code.usedBy &&
           (code.usedBy.routeID !== routeID || code.usedBy.managementHash !== managementHash))
       )
@@ -607,7 +586,7 @@ export class PairingStore extends DurableObject<Env> {
             item.managementHash === route.managementHash &&
             !item.cancelled,
         ) ||
-        (code.managementHash !== undefined && code.managementHash !== route.managementHash) ||
+        code.managementHash !== route.managementHash ||
         (code.usedBy !== undefined &&
           (code.usedBy.managementHash !== route.managementHash ||
             code.usedBy.routeID !== route.routeID))
@@ -622,35 +601,24 @@ export class PairingStore extends DurableObject<Env> {
         )
           return "conflict";
         // On reconnection via X login, match the selected types to the new subscriptions.
-        if (code.eventTypes !== undefined) existing.eventTypes = code.eventTypes;
+        existing.eventTypes = code.eventTypes;
         existing.connectedAt = Date.now();
-        existing.viaLogin = code.managementHash !== undefined;
+        existing.viaLogin = true;
         existing.pairedCode = codeHash;
       } else {
         if (code.usedBy !== undefined) return "invalid";
-        const manual = xRelayTargets(this.env, true);
-        const all = [
-          ...manual,
-          ...state.routes.map((item) => ({
-            recipient: item.recipient,
-            routeID: item.routeID,
-            config: { token: item.token },
-          })),
-        ];
-        const sameRecipient = all.filter((item) => item.recipient === route.recipient);
+        const sameRecipient = state.routes.filter((item) => item.recipient === route.recipient);
         if (
-          all.some((item) => item.routeID === route.routeID) ||
-          sameRecipient.some((item) => item.config.token === route.token) ||
+          sameRecipient.some((item) => item.token === route.token) ||
           sameRecipient.length >= 4 ||
-          new Set([...all.map((item) => item.recipient), route.recipient]).size > 8
+          new Set([...state.routes.map((item) => item.recipient), route.recipient]).size > 8
         )
           return "conflict";
-        // Only X login binds the code to the initiating app's management key.
         state.routes.push({
           ...route,
-          ...(code.eventTypes === undefined ? {} : { eventTypes: code.eventTypes }),
+          eventTypes: code.eventTypes,
           connectedAt: Date.now(),
-          viaLogin: code.managementHash !== undefined,
+          viaLogin: true,
           pairedCode: codeHash,
         });
       }
@@ -661,8 +629,7 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * Remove a route and return its account if no paired routes remain. The caller deletes
-   * Worker-created subscriptions if the account also lacks manual destinations.
+   * Remove a route and return its account if no paired routes remain.
    */
   disconnect(routeID: string, managementHash?: string): string | undefined {
     return this.ctx.storage.transactionSync(() => {
@@ -720,7 +687,7 @@ export class PairingStore extends DurableObject<Env> {
 
   /**
    * Protect subscriptions in use or about to be used by a paired route, valid unused code, or
-   * verified login in progress. The caller checks the Worker's env for manual destinations.
+   * verified login in progress.
    */
   private inUse(recipient: string, now: number): boolean {
     const state = this.read();
@@ -1036,13 +1003,6 @@ export class PairingStore extends DurableObject<Env> {
       const result = applyRouteChanges(
         route,
         state.routes.filter((item) => item !== route),
-        {
-          tokens: xRelayTargets(this.env, true).map((item) => ({
-            recipient: item.recipient,
-            token: item.config.token,
-          })),
-          dmPreviewKeys: manualDmPreviewKeys(this.env),
-        },
         changes,
         Date.now(),
       );
@@ -1095,29 +1055,25 @@ export function pairingStore(env: Env) {
 
 export async function deliveryTargets(env: Env): Promise<XRelayTarget[]> {
   const store = pairingStore(env);
-  const manual = xRelayTargets(env, store !== undefined);
-  const paired = await store?.targets();
-  if (!paired?.length) return manual;
+  if (!store) throw new ConfigError(env.PAIRING_ROUTES ? "PAIRING_ADMIN_TOKEN" : "PAIRING_ROUTES");
   const endpoint = relayEndpoint(env.RELAY_URL);
-  const accounts = new Set(manual.map((item) => item.recipient));
-  // Count manual keys before deduplication. Reject duplicate keys on both manual and paired routes.
+  const paired = await store.targets();
+  const targets: XRelayTarget[] = [];
+  const accounts = new Set<string>();
   const keyCounts = new Map<string, number>();
-  for (const key of [...manualDmPreviewKeys(env), ...paired.map((item) => item.dmPreviewKey)])
+  for (const { dmPreviewKey: key } of paired)
     if (key !== undefined) keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
-  for (const target of manual)
-    if (target.dmPreviewKey !== undefined && keyCounts.get(target.dmPreviewKey) !== 1)
-      target.dmPreviewKey = undefined;
   for (const { recipient, routeID, token, eventTypes, dmPreviewKey } of paired) {
-    const sameRecipient = manual.filter((item) => item.recipient === recipient);
+    const sameRecipient = targets.filter((item) => item.recipient === recipient);
     if (
-      manual.some((item) => item.routeID === routeID) ||
+      targets.some((item) => item.routeID === routeID) ||
       sameRecipient.some((item) => item.config.token === token) ||
       sameRecipient.length >= 4 ||
       (!accounts.has(recipient) && accounts.size >= 8)
     )
       continue;
     accounts.add(recipient);
-    manual.push({
+    targets.push({
       recipient,
       routeID,
       config: { endpoint, token },
@@ -1126,5 +1082,5 @@ export async function deliveryTargets(env: Env): Promise<XRelayTarget[]> {
         dmPreviewKey !== undefined && keyCounts.get(dmPreviewKey) === 1 ? dmPreviewKey : undefined,
     });
   }
-  return manual;
+  return targets;
 }

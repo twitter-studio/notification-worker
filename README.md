@@ -72,7 +72,11 @@ Copy `wrangler.jsonc` to the Git-ignored `wrangler.local.jsonc` for your local d
 
 For production notifications in Tweetbox, start with [initial setup](ops/production-setup.md). See the [operations guide](ops/setup.md) for key rotation and shutdown. `wrangler.example.jsonc` supports type generation, tests, and builds. It lacks the Durable Object for device pairing, so do not deploy an app-connected Worker with it.
 
+If you previously configured destinations in Worker settings, [switch to app connections before upgrading](ops/production-setup.md#upgrade-from-manual-destinations).
+
 ## Test with mock events
+
+Mock delivery uses its own `RELAY_TOKEN` secret on the Worker. Configure it with a valid test relay credential through a protected secret input. Mock requests can send real notifications to the associated device. This setting has no effect on X delivery.
 
 Keep the key only in your uncommitted `.dev.vars` file. Do not print it or include it on a command line, even as `MOCK_WEBHOOK_SECRET=… node …`. Your shell history could retain it.
 
@@ -112,7 +116,7 @@ Prepare the following before enabling the integration.
 
 - Store the OAuth 2.0 client secret from your own X developer app in `X_OAUTH2_CLIENT_SECRET` on your Worker. An API bearer token or user access token cannot substitute for it.
 - Store an independent random value of at least 32 characters in `X_EVENT_ID_SECRET`. Never reuse the signing secret. Keep the event ID secret stable during normal signing key rotation. Keep it out of command arguments, chat, and logs.
-- Allow X accounts through `ALLOWED_X_USER_IDS` and connect devices from Tweetbox. The app sends relay credentials, destination IDs, and DM preview keys to the Worker. No one needs to enter destination JSON or pairing codes manually.
+- Allow X accounts through `ALLOWED_X_USER_IDS` and connect devices from Tweetbox. The app sends relay credentials, destination IDs, and DM preview keys to the Worker. Only Tweetbox sign-in can add destinations. The admin token lets you list and revoke connections.
 - Create one queue named `notification-x-events` in your account with one-day retention. Match the producer and consumer queue names in the example configuration. If you only use the existing mock events, you can remove `queues` from your configuration.
 - Specify the accounts, app, spending limit, queue monitoring, deletion steps, and authorization revocation process. Get approval before deploying or subscribing.
 - Set `ENABLE_X_NOTIFICATION_PREVIEW=true` to display the @username and post excerpt available from X for mentions, direct replies, quote tweets, retweets, and likes, regardless of account visibility. The Worker also sends the author's display name and avatar URL to the relay. The app's notification extension uses Communication Notifications to identify the sender (relay ADR-0009). Likes and retweets use the original tweet's text. If the webhook lacks required details, the Worker uses X User Lookup only when `X_PREVIEW_BEARER_TOKEN` is set. To also look up the original post, set `ENABLE_X_POST_PREVIEW_LOOKUP=true`. X may charge for lookups. The notification uses generic text if the Worker cannot verify the content. Deploy a compatible relay API first. The [X Activity API specification](https://docs.x.com/x-api/activity/event-payloads#post-events) currently excludes post events from protected accounts.
@@ -181,7 +185,7 @@ For transient failures, the Worker waits 5 to 30 minutes and retries on a subseq
 - A malformed success response
 - Insufficient scopes
 
-Other `invalid_request` errors are retried. On the next cron run, the Worker removes grants with no active destinations, unused codes, or sign-ins in progress. It also removes grants for accounts removed from the allowlist. It retains grants for accounts with manual destinations.
+Other `invalid_request` errors are retried. On the next cron run, the Worker removes grants with no active destinations, unused codes, or sign-ins in progress. It also removes grants for accounts removed from the allowlist.
 
 `/setup` and standalone DM preview setup neither request `offline.access` nor store long-lived tokens.
 

@@ -1,9 +1,15 @@
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { z } from "zod";
 import { handle } from "../src/app";
-import { applyRouteChanges, deliveryTargets, type StoredRoute } from "../src/pairing-store";
+import { issuePairingCode } from "../src/connect";
+import {
+  applyRouteChanges,
+  deliveryTargets,
+  pairingStore,
+  type StoredRoute,
+} from "../src/pairing-store";
 import { handleXQueue, relayBinding } from "../src/x-queue";
-import { fakeRelay, testEnv } from "./helpers";
+import { fakeRelay, pairedDevice, pairedEnv, testEnv } from "./helpers";
 
 const admin = `tpa_${"A".repeat(43)}`;
 const manager = `tpm_${"B".repeat(43)}`;
@@ -11,6 +17,87 @@ const otherManager = `tpm_${"C".repeat(43)}`;
 const relayToken = `tsr_${"D".repeat(43)}`;
 const user = "1111111111111111111";
 const otherUser = "2222222222222222222";
+
+const enc = new TextEncoder();
+const toHex = (value: ArrayBuffer) =>
+  Array.from(new Uint8Array(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const hash = async (value: string) =>
+  toHex(await crypto.subtle.digest("SHA-256", enc.encode(value)));
+
+async function issue(env: Env, recipient: string, management: string) {
+  const store = pairingStore(env);
+  if (!store) throw new Error("Missing store");
+  const code = await issuePairingCode(store, {
+    recipient,
+    managementHash: await hash(management),
+    eventTypes: ["mention", "reply"],
+  });
+  if (!code) throw new Error("Pairing code issuance failed");
+  return code;
+}
+
+test("the admin token cannot issue a pairing code", async () => {
+  const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
+  const request = new Request("https://worker.test/v1/pairing/codes", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${admin}` },
+    body: JSON.stringify({ x_user_id: user }),
+  });
+  expect((await handle(request, env, fakeRelay().deps)).status).toBe(404);
+});
+
+test("a code issued without an app binding cannot be reserved or redeemed", async () => {
+  const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
+  const store = pairingStore(env);
+  if (!store) throw new Error("Missing store");
+  const routeID = crypto.randomUUID();
+  const managementHash = await hash(manager);
+  const lookup = "e".repeat(64);
+  await runInDurableObject(store, (_instance, state) => {
+    state.storage.kv.put("pairing", {
+      routes: [],
+      codes: [
+        {
+          recipient: user,
+          hash: lookup,
+          proofKey: "a".repeat(64),
+          expires: Date.now() + 60_000,
+          reservations: [{ routeID, managementHash }],
+        },
+      ],
+    });
+  });
+  expect(await store.reserveCode(lookup, user, routeID, managementHash)).toBeUndefined();
+  expect(
+    await store.registerRoute(lookup, {
+      recipient: user,
+      routeID,
+      managementHash,
+      token: relayToken,
+    }),
+  ).toBe("invalid");
+});
+
+test("unbound codes neither occupy login slots nor prevent subscription cleanup", async () => {
+  const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
+  const store = pairingStore(env);
+  if (!store) throw new Error("Missing store");
+  onTestFinished(() => runInDurableObject(store, (_, state) => state.storage.deleteAll()));
+  await runInDurableObject(store, (_, state) => {
+    state.storage.kv.put("pairing", {
+      routes: [],
+      codes: Array.from({ length: 8 }, (_, index) => ({
+        recipient: String(index + 1),
+        hash: String(index).repeat(64),
+        proofKey: "a".repeat(64),
+        expires: Date.now() + 60_000,
+      })),
+    });
+  });
+  await store.recordSubscriptions("1", ["123"]);
+  expect(await store.cleanupCandidates()).toContain("1");
+  expect(await issue(env, user, manager)).toMatch(/^tpc_/);
+});
 
 test("pairs only the selected account once, tests its relay, and removes just that route", async () => {
   const relay = fakeRelay();
@@ -26,23 +113,15 @@ test("pairs only the selected account once, tests its relay, and removes just th
       relay.deps,
     );
 
-  expect((await call("/codes", otherManager, { x_user_id: user })).status).toBe(401);
-  const issued = await call("/codes", admin, { x_user_id: user });
-  expect(issued.status).toBe(201);
-  const { code } = z.object({ code: z.string() }).parse(await issued.json());
+  const code = await issue(env, user, manager);
   const route_id = crypto.randomUUID();
-  const enc = new TextEncoder();
-  const toHex = (value: ArrayBuffer) =>
-    Array.from(new Uint8Array(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  const lookup = toHex(await crypto.subtle.digest("SHA-256", enc.encode(code)));
+  const lookup = await hash(code);
   const nonce = "a".repeat(64);
-  const management_hash = toHex(await crypto.subtle.digest("SHA-256", enc.encode(manager)));
+  const management_hash = await hash(manager);
   const challenge = { lookup, nonce, route_id, management_hash, x_user_id: user };
   const signed = await call("/challenge", "", challenge);
   expect(signed.status).toBe(200);
-  const proofKey = toHex(
-    await crypto.subtle.digest("SHA-256", enc.encode(`tweetbox-pairing-proof-key-v1\n${code}`)),
-  );
+  const proofKey = await hash(`tweetbox-pairing-proof-key-v1\n${code}`);
   const signingKey = await crypto.subtle.importKey(
     "raw",
     enc.encode(proofKey),
@@ -62,7 +141,6 @@ test("pairs only the selected account once, tests its relay, and removes just th
   expect((await call("/challenge", "", { ...challenge, lookup: "0".repeat(64) })).status).toBe(401);
   const route = { x_user_id: user, route_id, relay_token: relayToken, code };
   expect((await call("", manager, { ...route, x_user_id: otherUser })).status).toBe(401);
-  expect((await call("", manager, { ...route, relay_token: env.RELAY_TOKEN })).status).toBe(409);
   const cancelledID = crypto.randomUUID();
   expect((await call("/challenge", "", { ...challenge, route_id: cancelledID })).status).toBe(200);
   expect((await call("/disconnect", manager, { route_id: cancelledID })).status).toBe(204);
@@ -75,7 +153,6 @@ test("pairs only the selected account once, tests its relay, and removes just th
   );
 
   expect((await call("/routes", manager, {})).status).toBe(401);
-  // The admin list shows when the device paired and that it used a pairing code without X login.
   expect(await (await call("/routes", admin, {})).json()).toEqual({
     routes: [
       {
@@ -83,13 +160,13 @@ test("pairs only the selected account once, tests its relay, and removes just th
         route_id,
         event_types: ["mention", "reply"],
         dm_preview: false,
-        x_login: false,
+        x_login: true,
         connected_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
       },
     ],
   });
   const targets = await deliveryTargets(env);
-  expect(targets).toHaveLength(2);
+  expect(targets).toHaveLength(1);
   const target = targets.find((candidate) => candidate.routeID === route_id);
   expect(target).toBeDefined();
   if (!target) throw new Error("Missing paired route");
@@ -103,11 +180,12 @@ test("pairs only the selected account once, tests its relay, and removes just th
   });
 
   expect((await call("/disconnect", otherManager, { route_id })).status).toBe(204);
-  expect(await deliveryTargets(env)).toHaveLength(2);
+  expect((await call("/revoke", manager, { route_id })).status).toBe(401);
+  expect(await deliveryTargets(env)).toHaveLength(1);
   expect((await call("/disconnect", manager, { route_id })).status).toBe(204);
   expect((await call("/disconnect", manager, { route_id })).status).toBe(204);
   expect((await call("", manager, route)).status).toBe(401);
-  expect(await deliveryTargets(env)).toHaveLength(1);
+  expect(await deliveryTargets(env)).toHaveLength(0);
 
   let acknowledged = false;
   await handleXQueue(
@@ -153,23 +231,8 @@ test("pairing is opt-in and reports the settings version", async () => {
   });
 });
 
-test("a fresh Worker can have no manual routes when pairing is enabled", async () => {
-  const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
-  Reflect.deleteProperty(env, "X_USER_ID");
-  Reflect.deleteProperty(env, "RELAY_TOKEN");
-  expect(await deliveryTargets(env)).toEqual([]);
-  env.X_USER_ID = user;
-  await expect(deliveryTargets(env)).rejects.toThrow();
-});
-
-test("treats manually configured empty values as missing destinations", async () => {
-  const env = testEnv({
-    PAIRING_ADMIN_TOKEN: admin,
-    X_USER_ID: "",
-    RELAY_TOKEN: "",
-    X_RELAY_ROUTES: "",
-    X_NOTIFICATION_TYPES: "",
-  });
+test("a fresh Worker has no X destinations even with a mock relay token", async () => {
+  const env = testEnv({ PAIRING_ADMIN_TOKEN: admin, RELAY_TOKEN: relayToken });
   expect(await deliveryTargets(env)).toEqual([]);
 });
 
@@ -186,25 +249,24 @@ test("a paired route's owner can read and change its types, DM preview key, and 
       env,
       relay.deps,
     );
-  const enc = new TextEncoder();
-  const toHex = async (value: string) =>
-    Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-  const pair = async (x_user_id: string, management: string, relay_token: string) => {
-    const issued = await call("/codes", admin, { x_user_id });
-    const { code } = z.object({ code: z.string() }).parse(await issued.json());
+  const pair = async (
+    x_user_id: string,
+    management: string,
+    relay_token: string,
+    expected = 204,
+  ) => {
+    const code = await issue(env, x_user_id, management);
     const route_id = crypto.randomUUID();
     const challenge = {
-      lookup: await toHex(code),
+      lookup: await hash(code),
       nonce: "a".repeat(64),
       route_id,
-      management_hash: await toHex(management),
+      management_hash: await hash(management),
       x_user_id,
     };
     expect((await call("/challenge", management, challenge)).status).toBe(200);
     expect((await call("", management, { x_user_id, route_id, relay_token, code })).status).toBe(
-      204,
+      expected,
     );
     return route_id;
   };
@@ -214,13 +276,7 @@ test("a paired route's owner can read and change its types, DM preview key, and 
   onTestFinished(() =>
     call("/disconnect", otherManager, { route_id: otherRoute }).then(() => undefined),
   );
-  // An empty X_RELAY_ROUTES behaves like an unset variable and still allows delivery to paired
-  // devices.
-  expect(
-    (await deliveryTargets({ ...env, X_RELAY_ROUTES: "" })).some(
-      (item) => item.routeID === route_id,
-    ),
-  ).toBe(true);
+  expect(await deliveryTargets(env)).toHaveLength(2);
   const settings = async (body: Record<string, unknown>, token = manager) => {
     const response = await call("/settings", token, { route_id, ...body });
     return {
@@ -273,11 +329,11 @@ test("a paired route's owner can read and change its types, DM preview key, and 
 
   const sameAccountToken = `tsr_${"H".repeat(43)}`;
   const sameAccountManager = `tpm_${"H".repeat(43)}`;
+  await pair(user, sameAccountManager, relayToken, 409);
   const sameAccountRoute = await pair(user, sameAccountManager, sameAccountToken);
   onTestFinished(() =>
     call("/disconnect", sameAccountManager, { route_id: sameAccountRoute }).then(() => undefined),
   );
-  expect((await settings({ relay_token: env.RELAY_TOKEN })).status).toBe(409);
   expect((await settings({ event_types: ["like"], relay_token: sameAccountToken })).status).toBe(
     409,
   );
@@ -317,66 +373,29 @@ test("a paired route's owner can read and change its types, DM preview key, and 
   expect(relay.sent).toHaveLength(0);
   expect((await call("/test", manager, { route_id })).status).toBe(202);
   expect(relay.sent.at(-1)).toMatchObject({ authorization: `Bearer ${rotated}` });
+  expect((await call("/revoke", admin, { route_id })).status).toBe(204);
+  expect((await settings({})).status).toBe(404);
+  expect((await deliveryTargets(env)).map((item) => item.routeID)).toEqual([
+    otherRoute,
+    sameAccountRoute,
+  ]);
 });
 
-test("a DM preview key that any other route also has is used by none of them", async () => {
-  const env = testEnv({ PAIRING_ADMIN_TOKEN: admin, ENABLE_X_ACTIVITY: "true" });
-  const { deps } = fakeRelay();
-  const call = (suffix: string, token: string, body: unknown) =>
-    handle(
-      new Request(`https://worker.test/v1/pairing${suffix}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: JSON.stringify(body),
-      }),
-      env,
-      deps,
-    );
-  const enc = new TextEncoder();
-  const toHex = async (value: string) =>
-    Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-  const issued = await call("/codes", admin, { x_user_id: user });
-  const { code } = z.object({ code: z.string() }).parse(await issued.json());
-  const route_id = crypto.randomUUID();
-  await call("/challenge", "", {
-    lookup: await toHex(code),
-    nonce: "a".repeat(64),
-    route_id,
-    management_hash: await toHex(manager),
-    x_user_id: user,
-  });
-  expect(
-    (await call("", manager, { x_user_id: user, route_id, relay_token: relayToken, code })).status,
-  ).toBe(204);
-  onTestFinished(() => call("/disconnect", manager, { route_id }).then(() => undefined));
-  const key = `${"K".repeat(42)}A`;
-  expect((await call("/settings", manager, { route_id, dm_preview_key: key })).status).toBe(200);
-
-  const manualRoute = crypto.randomUUID();
-  const withManualKey = (...keys: string[]) =>
-    testEnv({
-      ...env,
-      X_RELAY_ROUTES: JSON.stringify({
-        [otherUser]: keys.map((dm_preview_key, index) => ({
-          relay_token: `tsr_${String(index).repeat(43)}`,
-          route_id: index === 0 ? manualRoute : crypto.randomUUID(),
-          dm_preview_key,
-        })),
-      }),
-    });
-  const keys = async (target: Env) =>
-    Object.fromEntries(
-      (await deliveryTargets(target)).map((item) => [item.routeID, item.dmPreviewKey]),
-    );
-
-  expect((await keys(withManualKey(`${"M".repeat(42)}A`)))[route_id]).toBe(key);
-  const shared = await keys(withManualKey(key));
-  expect(shared[route_id]).toBeUndefined();
-  expect(shared[manualRoute]).toBeUndefined();
-  const duplicatedManually = await keys(withManualKey(key, key));
-  expect(duplicatedManually[route_id]).toBeUndefined();
+test("suppresses shared DM preview keys but keeps unique keys on paired routes", async () => {
+  const shared = `${"K".repeat(42)}A`;
+  const unique = `${"M".repeat(42)}A`;
+  const env = pairedEnv([
+    { ...pairedDevice, dmPreviewKey: shared },
+    { ...pairedDevice, routeID: crypto.randomUUID(), recipient: otherUser, dmPreviewKey: shared },
+    {
+      ...pairedDevice,
+      routeID: crypto.randomUUID(),
+      token: `tsr_${"F".repeat(43)}`,
+      dmPreviewKey: unique,
+    },
+  ]);
+  const targets = await deliveryTargets(env);
+  expect(targets.map((target) => target.dmPreviewKey)).toEqual([undefined, undefined, unique]);
 });
 
 test("settings writes are limited per route, but reads, unchanged writes, and narrowing are free", async () => {
@@ -394,19 +413,13 @@ test("settings writes are limited per route, but reads, unchanged writes, and na
       env,
       deps,
     );
-  const enc = new TextEncoder();
-  const toHex = async (value: string) =>
-    Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-  const issued = await call("/codes", admin, { x_user_id: user });
-  const { code } = z.object({ code: z.string() }).parse(await issued.json());
+  const code = await issue(env, user, limitManager);
   const route_id = crypto.randomUUID();
   await call("/challenge", "", {
-    lookup: await toHex(code),
+    lookup: await hash(code),
     nonce: "a".repeat(64),
     route_id,
-    management_hash: await toHex(limitManager),
+    management_hash: await hash(limitManager),
     x_user_id: user,
   });
   expect(
@@ -436,62 +449,40 @@ describe("applyRouteChanges", () => {
     token: relayToken,
     managementHash: "a".repeat(64),
   };
-  const none = { tokens: [], dmPreviewKeys: [] };
-  const key = `${"K".repeat(42)}A`;
-
-  test("refuses a key that a manual route has, even when the manual routes repeat it", () => {
-    expect(
-      applyRouteChanges(
-        route,
-        [],
-        { tokens: [], dmPreviewKeys: [key, key] },
-        { dmPreviewKey: key },
-        0,
-      ),
-    ).toEqual({ kind: "conflict" });
+  test("refuses DM preview keys in use by another paired device", () => {
+    const dmPreviewKey = `${"K".repeat(42)}A`;
+    const other = { ...route, routeID: crypto.randomUUID(), recipient: otherUser, dmPreviewKey };
+    expect(applyRouteChanges(route, [other], { dmPreviewKey }, 0)).toEqual({ kind: "conflict" });
   });
 
-  test("refuses a credential that a manual route of the same account has, but not another account's", () => {
+  test("refuses a duplicate relay credential only within the same account", () => {
     const token = `tsr_${"M".repeat(43)}`;
-    expect(
-      applyRouteChanges(
-        route,
-        [],
-        { tokens: [{ recipient: user, token }], dmPreviewKeys: [] },
-        { token },
-        0,
-      ),
-    ).toEqual({ kind: "conflict" });
-    expect(
-      applyRouteChanges(
-        route,
-        [],
-        { tokens: [{ recipient: otherUser, token }], dmPreviewKeys: [] },
-        { token },
-        0,
-      ).kind,
-    ).toBe("changed");
+    const other = { ...route, routeID: crypto.randomUUID(), token };
+    expect(applyRouteChanges(route, [other], { token }, 0)).toEqual({ kind: "conflict" });
+    expect(applyRouteChanges(route, [{ ...other, recipient: otherUser }], { token }, 0).kind).toBe(
+      "changed",
+    );
   });
 
   test("counts writes in a ten-minute window and starts again after it closes", () => {
     const limited: StoredRoute = { ...route, settingsWrites: 30, settingsWindowEndsAt: 600_000 };
-    expect(applyRouteChanges(limited, [], none, { eventTypes: ["like"] }, 599_999)).toEqual({
+    expect(applyRouteChanges(limited, [], { eventTypes: ["like"] }, 599_999)).toEqual({
       kind: "limited",
     });
-    const reopened = applyRouteChanges(limited, [], none, { eventTypes: ["like"] }, 600_000);
+    const reopened = applyRouteChanges(limited, [], { eventTypes: ["like"] }, 600_000);
     expect(reopened).toMatchObject({
       kind: "changed",
       route: { eventTypes: ["like"], settingsWrites: 1, settingsWindowEndsAt: 1_200_000 },
     });
     expect(
-      applyRouteChanges(limited, [], none, { eventTypes: ["mention"], token: relayToken }, 599_999),
+      applyRouteChanges(limited, [], { eventTypes: ["mention"], token: relayToken }, 599_999),
     ).toMatchObject({
       kind: "changed",
       route: { settingsWrites: 30, settingsWindowEndsAt: 600_000 },
     });
     const typed: StoredRoute = { ...limited, eventTypes: ["reply", "mention"] };
-    expect(
-      applyRouteChanges(typed, [], none, { eventTypes: ["reply", "mention", "reply"] }, 0),
-    ).toEqual({ kind: "unchanged" });
+    expect(applyRouteChanges(typed, [], { eventTypes: ["reply", "mention", "reply"] }, 0)).toEqual({
+      kind: "unchanged",
+    });
   });
 });

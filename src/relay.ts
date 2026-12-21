@@ -1,3 +1,4 @@
+import { discardBody } from "./body";
 import type { RelayConfig } from "./config";
 import type { RelayEvent } from "./normalize";
 
@@ -8,7 +9,7 @@ export type RelayOutcome =
   | { kind: "duplicate" }
   /** Ask the webhook sender to retry later for 409, 429, 5xx, or network errors. */
   | { kind: "retry_later"; retryAfterSeconds: number }
-  /** Credentials rejected (401, 403). Skip retries until the user replaces RELAY_TOKEN. */
+  /** Credentials rejected (401, 403). Skip retries until the user replaces the relay credential. */
   | { kind: "unauthorized"; status: 401 | 403 }
   /** Permanent relay rejection (413, 415, 422, etc.). Do not retry. */
   | { kind: "rejected" }
@@ -34,10 +35,6 @@ export type SubrequestBudget = { remaining: number };
 /** Cap Retry-After at one day because events older than that will be discarded. */
 export const MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60;
 
-/**
- * Normal attempt limit. Legacy relays may require extra retries without profile data, then without
- * the username.
- */
 const MAX_ATTEMPTS = 3;
 /**
  * Only wait inline for Retry-After values up to this many seconds. Leave longer retries to the
@@ -63,10 +60,8 @@ export async function sendToRelay(
   deps: RelayDeps,
   budget: SubrequestBudget = { remaining: MAX_SUBREQUESTS },
 ): Promise<RelayOutcome> {
-  let requestEvent = event;
   let retryAfterSeconds = 1;
-  let maxAttempts = MAX_ATTEMPTS;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     if (budget.remaining <= 0) break;
     budget.remaining--;
     let response: Response;
@@ -77,7 +72,7 @@ export async function sendToRelay(
           Authorization: `Bearer ${config.token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(requestEvent),
+        body: JSON.stringify(event),
         // Following redirects could forward events to the wrong destination and consume extra
         // subrequests.
         redirect: "manual",
@@ -86,7 +81,7 @@ export async function sendToRelay(
     } catch {
       // Retry network failures and timeouts after a short delay.
       retryAfterSeconds = 1;
-      if (attempt < maxAttempts) await deps.sleep(retryAfterSeconds * 1000);
+      if (attempt < MAX_ATTEMPTS) await deps.sleep(retryAfterSeconds * 1000);
       continue;
     }
     if (response.status === 202) {
@@ -96,16 +91,7 @@ export async function sendToRelay(
       return body.status === "duplicate" ? { kind: "duplicate" } : { kind: "accepted" };
     }
     // Discard the body without reading it to keep relay errors out of logs.
-    await response.body?.cancel();
-    if (response.status === 422 && requestEvent.follower_username !== undefined) {
-      const { follower_name, follower_image, follower_username, ...withoutFollower } = requestEvent;
-      requestEvent =
-        follower_name === undefined && follower_image === undefined
-          ? withoutFollower
-          : { ...withoutFollower, follower_username };
-      if (attempt === maxAttempts) maxAttempts++;
-      continue;
-    }
+    await discardBody(response);
     if (response.status === 401 || response.status === 403)
       return { kind: "unauthorized", status: response.status };
     if (
@@ -122,7 +108,7 @@ export async function sendToRelay(
     )
       return { kind: "rejected" };
     retryAfterSeconds = retryAfterOf(response, 60);
-    if (retryAfterSeconds > MAX_INLINE_WAIT_SECONDS || attempt === maxAttempts) break;
+    if (retryAfterSeconds > MAX_INLINE_WAIT_SECONDS || attempt === MAX_ATTEMPTS) break;
     await deps.sleep(retryAfterSeconds * 1000);
   }
   return { kind: "retry_later", retryAfterSeconds };
