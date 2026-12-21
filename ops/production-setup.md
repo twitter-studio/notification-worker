@@ -34,7 +34,7 @@ For manual CLI deployment, copy `wrangler.jsonc` to the Git-ignored `wrangler.lo
 
 1. In Tweetbox, go to **Settings → Notifications** and choose the Twitter account.
 2. Enter `https://<worker-domain>` in **Notification Server URL** and tap **Connect**. Select the notification types and tap **Connect** again.
-3. On Twitter's consent screen, grant access for the same account. Always start from Tweetbox. Never authorize a connection from a link you opened elsewhere.
+3. On Twitter's consent screen, grant access for the same account. Always start from Tweetbox, including when restarting an expired sign-in. Never authorize a connection from a link you opened elsewhere.
 4. Once connected, tap **Send Test Notification** and check Notification Center.
 5. Receive a real mention or reply, tap the notification, and confirm that the corresponding tweet opens in the detail view.
 
@@ -42,13 +42,15 @@ If the device has no stored relay token, the app prompts you to rotate the crede
 
 ## Choose notification types
 
-Repeat the connection steps on other devices and accounts. The limit is eight accounts and four devices per account. Manage notification types and DM previews in the app. To add an X subscription for a new notification type, select it and reconnect. Turning off a type alone leaves the X subscription in place.
+Repeat the connection steps on other devices and accounts. The limit is eight accounts and four devices per account. Manage notification types and DM previews in the app. To add an X subscription for a new notification type, select it and reconnect. An empty selection turns off notifications for that connection. Turning off a type alone leaves the X subscription in place.
 
 ## Disconnect or stop notifications
 
 To remove one account from one device, select the account in **Settings → Notifications**, check **Connected To**, then tap **Disconnect**. If a warning indicates a key has yet to take effect or the server needs an update, have an administrator check the connections first and disconnect the affected one using the CLI below. Other connected devices for the same account continue to receive notifications. When the last connection is removed, the Worker starts cleaning up the subscriptions it created. It leaves existing manual subscriptions and other Workers' subscriptions intact.
 
-To stop all notifications, disconnect each account on every device. Confirm that subscription cleanup has finished and the queue is empty before disabling the endpoint. Until deletion completes, do not remove or replace the Durable Object. Doing so loses the record of Worker-created subscriptions. Treat an unknown deletion result as an incomplete shutdown. Check subscriptions through an owner-approved channel such as the X console.
+Manual X subscriptions can continue to deliver events and incur charges even if you filter notifications in the app. Follow [Stop manual subscriptions and verify failed deletions](manual-subscription-cleanup.md) to identify and remove only the intended subscriptions.
+
+For a planned shutdown, disconnect each account on every device. Verify subscription removal through an owner-approved channel. Treat an unknown deletion result as an incomplete shutdown. Keep the Durable Object until deletion completes so the Worker retains its subscription records. Leave the queue consumer running until there are no pending, delayed or in-flight messages, then disable the endpoint.
 
 If the app is inaccessible, an administrator can use the CLI to list connections and forcibly remove just the intended one. Load `PAIRING_ADMIN_TOKEN` into the environment from protected storage without displaying or logging its value. Keep the list private because it contains X user IDs and destination IDs.
 
@@ -67,18 +69,7 @@ node scripts/pair-device.mjs revoke https://<worker-domain> <destination-id>
 
 Use the CLI from the same revision as the deployed Worker. Each row shows the X user ID, destination ID, selected notification types, DM preview status, sign-in method and connection time. A dash means no selected types or disabled previews. The sign-in method and time are required. If a response omits a field or contains invalid data, `list` exits with an error and prints no rows. Check the deployed revision before trying again.
 
-## Upgrade from manual destinations
-
-X delivery now uses only connections stored by the Worker. New connections require X sign-in from Tweetbox. Existing app connections require a stored event selection, sign-in method and connection time. An empty selection keeps notifications off. Restart any unfinished sign-in that reports an expired session.
-
-Before upgrading, check each app connection on the previous Worker. Older versions could show mentions and replies even when no selection was stored. If the sign-in method or time is missing, or you cannot confirm the selection, reconnect from Tweetbox with the intended types. The new Worker skips incomplete destinations and returns HTTP 503 for the entire admin list if any record is incomplete. You can still disconnect the affected device from Tweetbox or revoke it by its known destination ID.
-
-1. On the previous version, inventory manual destinations, notification types and X subscriptions privately. Confirm that the relay accepts follower usernames, names and images. The Worker treats a relay 422 as a permanent rejection.
-2. Pause new events at the source and leave the old queue consumer running. Check that the queue has no pending or delayed deliveries and no messages in flight. Jobs without a route ID cannot be delivered after the upgrade.
-3. Remove the manual destinations on the previous version. Clear `X_RELAY_ROUTES`, `X_USER_ID`, `X_NOTIFICATION_TYPES` and the old delivery `RELAY_TOKEN` together to avoid reactivating a single destination. Only mock tests use `RELAY_TOKEN` now.
-4. Connect each affected account and device from Tweetbox. Verify its notification types, DM preview settings and test delivery. Recheck queue drain before upgrading. Resume events and verify delivery for each device. Without a connection, unused authorizations and Worker-owned subscriptions can be removed by scheduled cleanup.
-
-Manual X subscriptions can continue to deliver events and incur charges even if you filter notifications in the app. Follow [Stop manual subscriptions and verify failed deletions](manual-subscription-cleanup.md) to identify and remove only the intended subscriptions.
+If any connection lacks a valid notification type selection, sign-in method or connection time, the Worker skips delivery to that destination and returns HTTP 503 for the entire admin list. To restore delivery, reconnect the affected device from Tweetbox with the intended types, check DM preview settings and send a test notification. To remove the connection, disconnect it in Tweetbox or use `revoke` with its known destination ID.
 
 ## Set up a webhook with `/setup`
 

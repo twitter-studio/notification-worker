@@ -72,8 +72,6 @@ Copy `wrangler.jsonc` to the Git-ignored `wrangler.local.jsonc` for your local d
 
 For production notifications in Tweetbox, start with [initial setup](ops/production-setup.md). See the [operations guide](ops/setup.md) for key rotation and shutdown. `wrangler.example.jsonc` supports type generation, tests, and builds. It lacks the Durable Object for device pairing, so do not deploy an app-connected Worker with it.
 
-If you previously configured destinations in Worker settings, [switch to app connections before upgrading](ops/production-setup.md#upgrade-from-manual-destinations).
-
 ## Test with mock events
 
 Mock delivery uses its own `RELAY_TOKEN` secret on the Worker. Configure it with a valid test relay credential through a protected secret input. Mock requests can send real notifications to the associated device. This setting has no effect on X delivery.
@@ -189,7 +187,7 @@ Other `invalid_request` errors are retried. On the next cron run, the Worker rem
 
 `/setup` and standalone DM preview setup neither request `offline.access` nor store long-lived tokens.
 
-When a connected device calls `POST /v1/pairing/settings` with its management key, the Worker returns `reauthorization_required: true` only for an account that needs it. Device connections and subscriptions remain in place. Once the Worker saves a grant from the account owner with the required scopes, the warning disappears on every device for that account the next time it fetches settings. Older versions lack this field.
+When a connected device calls `POST /v1/pairing/settings` with its management key, the Worker returns `reauthorization_required: true` only for an account that needs it. Device connections and subscriptions remain in place. Once the Worker saves a grant from the account owner with the required scopes, the warning disappears on every device for that account the next time it fetches settings.
 
 Monitor `x_oauth_refresh_failed`, `x_oauth_refresh_run_failed`, and `x_oauth_reauthorization_required`. On failure, the Worker records the HTTP `status` (`null` if there was no response) and a predefined `reason`. An `invalid_request` that explicitly indicates an invalid token maps to `invalid_request_token`. Unrecognized errors map to `http_error`. Logs omit tokens, user IDs, response bodies, and exception messages. A stopped cron job or expired authorization can interrupt delivery. Reauthorize if failures persist. A lost refresh response can leave X with a rotated token that the Worker never received. If a retry returns `invalid_grant`, reauthorize.
 

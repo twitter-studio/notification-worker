@@ -54,7 +54,7 @@ Mock webhook behavior and retries remain unchanged. XAA needs one queue in the u
 
 ## Destinations per account and device
 
-On 2026-12-21 the owner chose app-managed connections for all X events ([#133](https://github.com/twitter-studio/notification-worker/issues/133)). Supporting two independent sources of destinations made credential rotation, subscription cleanup and route changes ambiguous. [Switch existing manual destinations to Tweetbox](../../ops/production-setup.md#upgrade-from-manual-destinations) before upgrading.
+On 2026-12-21 the owner chose app-managed connections for all X events ([#133](https://github.com/twitter-studio/notification-worker/issues/133)). Supporting two independent sources of destinations made credential rotation, subscription cleanup and route changes ambiguous.
 
 Select connections for the signed recipient and enqueue one job per device. Each job requires a route UUID and a binding to the account, relay URL, credential and route. Recheck these and the selected event types before delivery. A missing or changed route invalidates the job. Keep the recipient's X ID and relay credential out of queue messages and event bodies. If queue writes succeed for some devices and fail for others, use webhook redelivery and deduplicate per device with the same event ID.
 
