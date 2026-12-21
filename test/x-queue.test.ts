@@ -104,6 +104,23 @@ describe("delivery from the persistent X event queue", () => {
     expect(item.ack).toHaveBeenCalledOnce();
     expect(item.retry).not.toHaveBeenCalled();
   });
+  it.each([401, 422])(
+    "keeps a terminal %i when discarding the response body fails",
+    async (status) => {
+      const response = new Response("invalid", { status });
+      const reader = response.body?.getReader();
+      const relay = fakeRelay([response]);
+      const item = message(await job());
+      try {
+        await handleXQueue([item], enabled(), relay.deps);
+      } finally {
+        reader?.releaseLock();
+      }
+      expect(relay.sent).toHaveLength(1);
+      expect(item.ack).toHaveBeenCalledOnce();
+      expect(item.retry).not.toHaveBeenCalled();
+    },
+  );
   it.each(["accepted", "duplicate"])(
     "acknowledges only after the relay responds with %s",
     async (status) => {

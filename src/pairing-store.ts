@@ -491,7 +491,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   private read(): State {
-    return this.ctx.storage.kv.get<State>("pairing") ?? { codes: [], routes: [] };
+    const state = this.ctx.storage.kv.get<State>("pairing") ?? { codes: [], routes: [] };
+    state.codes = state.codes.filter((code) => code.managementHash !== undefined);
+    return state;
   }
 
   issue(code: Code): boolean {
@@ -1053,7 +1055,7 @@ export function pairingStore(env: Env) {
 
 export async function deliveryTargets(env: Env): Promise<XRelayTarget[]> {
   const store = pairingStore(env);
-  if (!store) throw new ConfigError("PAIRING_ROUTES");
+  if (!store) throw new ConfigError(env.PAIRING_ROUTES ? "PAIRING_ADMIN_TOKEN" : "PAIRING_ROUTES");
   const endpoint = relayEndpoint(env.RELAY_URL);
   const paired = await store.targets();
   const targets: XRelayTarget[] = [];

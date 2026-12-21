@@ -1,3 +1,4 @@
+import { discardBody } from "./body";
 import type { RelayConfig } from "./config";
 import type { RelayEvent } from "./normalize";
 
@@ -90,7 +91,7 @@ export async function sendToRelay(
       return body.status === "duplicate" ? { kind: "duplicate" } : { kind: "accepted" };
     }
     // Discard the body without reading it to keep relay errors out of logs.
-    await response.body?.cancel();
+    await discardBody(response);
     if (response.status === 401 || response.status === 403)
       return { kind: "unauthorized", status: response.status };
     if (

@@ -78,6 +78,27 @@ test("a code issued without an app binding cannot be reserved or redeemed", asyn
   ).toBe("invalid");
 });
 
+test("unbound codes neither occupy login slots nor prevent subscription cleanup", async () => {
+  const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
+  const store = pairingStore(env);
+  if (!store) throw new Error("Missing store");
+  onTestFinished(() => runInDurableObject(store, (_, state) => state.storage.deleteAll()));
+  await runInDurableObject(store, (_, state) => {
+    state.storage.kv.put("pairing", {
+      routes: [],
+      codes: Array.from({ length: 8 }, (_, index) => ({
+        recipient: String(index + 1),
+        hash: String(index).repeat(64),
+        proofKey: "a".repeat(64),
+        expires: Date.now() + 60_000,
+      })),
+    });
+  });
+  await store.recordSubscriptions("1", ["123"]);
+  expect(await store.cleanupCandidates()).toContain("1");
+  expect(await issue(env, user, manager)).toMatch(/^tpc_/);
+});
+
 test("pairs only the selected account once, tests its relay, and removes just that route", async () => {
   const relay = fakeRelay();
   const env = testEnv({ PAIRING_ADMIN_TOKEN: admin, ENABLE_X_ACTIVITY: "true" });

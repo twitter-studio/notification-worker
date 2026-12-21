@@ -1468,8 +1468,14 @@ describe("multi-device delivery by X account", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const missingBinding = env();
     delete missingBinding.PAIRING_ROUTES;
-    for (const environment of [missingBinding, { ...env(), PAIRING_ADMIN_TOKEN: canary }]) {
+    for (const [environment, setting] of [
+      [missingBinding, "PAIRING_ROUTES"],
+      [{ ...env(), PAIRING_ADMIN_TOKEN: canary }, "PAIRING_ADMIN_TOKEN"],
+    ] as const) {
       expect((await post(event(), { environment, relay })).status).toBe(500);
+      expect(errors).toHaveBeenLastCalledWith(
+        JSON.stringify({ event: "invalid_configuration", setting }),
+      );
     }
     expect(relay.queued).toEqual([]);
     expect(relay.sent).toEqual([]);
