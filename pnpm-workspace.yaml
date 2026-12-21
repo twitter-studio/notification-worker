@@ -1,6 +1,8 @@
-# 公開されたばかりの版は、乗っ取られた版だった場合に気づく間がないので、3 日待つ (Dependabot の cooldown とそろえる)。
+# Wait three days after release to allow time to detect compromised versions. Match the Dependabot
+# cooldown.
 minimumReleaseAge: 4320
-# インストール時のスクリプトは動かさない。esbuild と workerd は、スクリプトなしでもビルドとテストが動く (notification-service で確かめた)。
+# Disable install scripts. In notification-service, builds and tests passed with esbuild and workerd
+# without these scripts.
 allowBuilds:
   esbuild: false
   workerd: false

@@ -59,8 +59,8 @@ async function post(
 }
 afterEach(() => vi.restoreAllMocks());
 
-describe("XAAのCRCと入口", () => {
-  it("無効フラグではすべて404、違うメソッドは405", async () => {
+describe("XAA CRC and endpoints", () => {
+  it("returns 404 for all methods when disabled and 405 for unsupported methods when enabled", async () => {
     for (const value of ["false", "", "TRUE", "1"]) {
       for (const method of ["GET", "POST", "PUT"])
         expect(
@@ -81,7 +81,7 @@ describe("XAAのCRCと入口", () => {
     expect(response.status).toBe(405);
     expect(response.headers.get("Allow")).toBe("GET, POST");
   });
-  it("CRCはURL復号したchallengeのHMACを返しキャッシュしない", async () => {
+  it("returns the HMAC of the URL-decoded CRC challenge without caching", async () => {
     const relay = fakeRelay();
     const response = await handle(
       new Request("https://worker.test/webhooks/x?crc_token=a%2Bb%2Fc_-%3D9"),
@@ -93,7 +93,7 @@ describe("XAAのCRCと入口", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(relay.sent).toEqual([]);
   });
-  it("CRCへJSON本文を署名させてPOSTを偽造できない", async () => {
+  it("prevents forged POST signatures by refusing to sign JSON bodies as CRC challenges", async () => {
     const payload = event();
     const body = JSON.stringify(payload);
     expect(body.length).toBeLessThan(1024);
@@ -133,7 +133,7 @@ describe("XAAのCRCと入口", () => {
     expect(relay.queued).toEqual([]);
   });
   it.each(["", "?crc_token=", "?crc_token=a&crc_token=b", `?crc_token=${"a".repeat(1025)}`])(
-    "不正なCRC %sを拒む",
+    "rejects invalid CRC %s",
     async (query) => {
       expect(
         (
@@ -147,8 +147,8 @@ describe("XAAのCRCと入口", () => {
     },
   );
 });
-describe("XAAの署名と本文", () => {
-  it("未署名・異なる鍵・改変・OAuth1のみ・OAuth2不正時のlegacy fallbackを拒む", async () => {
+describe("XAA signatures and request bodies", () => {
+  it("rejects unsigned or altered requests, wrong keys, OAuth 1.0 alone, and legacy fallback on invalid OAuth 2.0", async () => {
     const body = JSON.stringify(event());
     const valid = await mac(body);
     const relay = fakeRelay();
@@ -169,8 +169,8 @@ describe("XAAの署名と本文", () => {
     }
     expect(relay.sent).toEqual([]);
   });
-  it("JSONの再直列化をせずUTF-8の生バイトで検証する", async () => {
-    const raw = JSON.stringify(event(), null, 2).replace(canary, "通知の本文");
+  it("verifies raw UTF-8 bytes without reserializing JSON", async () => {
+    const raw = JSON.stringify(event(), null, 2).replace(canary, "A caf\u00e9 \u2615");
     expect((await post(undefined, { raw })).status).toBe(200);
     expect(
       (
@@ -183,7 +183,7 @@ describe("XAAの署名と本文", () => {
       ).status,
     ).toBe(401);
   });
-  it("署名をJSON解析より先に確認し、過大・壊れたUTF8・不正なJSONを拒む", async () => {
+  it("checks signatures before parsing JSON and rejects oversized bodies, malformed UTF-8, and invalid JSON", async () => {
     expect((await post(undefined, { raw: "{", headers: {} })).status).toBe(401);
     expect((await post(undefined, { raw: "{" })).status).toBe(400);
     expect((await post(undefined, { raw: new Uint8Array([0xff]) })).status).toBe(400);
@@ -191,7 +191,7 @@ describe("XAAの署名と本文", () => {
     const response = await post({ data: { event_type: "post.mention.create" } });
     expect(response.status).toBe(422);
   });
-  it("署名のある 422 は固定の検証項目だけを記録し、署名のない入力は記録しない", async () => {
+  it("logs only known validation fields on signed 422s and skips unsigned inputs", async () => {
     const logs = vi.spyOn(console, "log").mockImplementation(() => {});
     const reply = event("post.reply.create");
     const invalidReply = {
@@ -233,7 +233,7 @@ describe("XAAの署名と本文", () => {
       },
     ]);
   });
-  it("署名済みの再送完了通知は配送せず受理し、未知の形式は引き続き拒む", async () => {
+  it("accepts signed replay completion notices without delivery and rejects unknown formats", async () => {
     const logs = vi.spyOn(console, "log").mockImplementation(() => {});
     const relay = fakeRelay();
     const status = { webhook_id: canary, job_id: canary, job_state_description: canary };
@@ -257,7 +257,7 @@ describe("XAAの署名と本文", () => {
     expect(relay.queued).toEqual([]);
     expect(relay.sent).toEqual([]);
   });
-  it("設定のエラー・成功・拒否でも本文と資格情報をログへ出さない", async () => {
+  it("keeps bodies and credentials out of logs on configuration errors, success, and rejection", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const logs = vi.spyOn(console, "log").mockImplementation(() => {});
     const infos = vi.spyOn(console, "info").mockImplementation(() => {});
@@ -288,7 +288,7 @@ describe("XAAの署名と本文", () => {
       expect(logged).not.toContain(value);
   });
 });
-describe("通知のプレビュー", () => {
+describe("notification previews", () => {
   const author = { id: "3333333333333333333", username: "example", protected: false };
   const lookup =
     "https://api.x.com/2/users/3333333333333333333?user.fields=profile_image_url%2Cwithheld";
@@ -296,7 +296,7 @@ describe("通知のプレビュー", () => {
 
   it.each([
     [
-      "公開アカウントの表示名とアイコン",
+      "includes the public account's display name and avatar",
       {
         name: "Example Name",
         profile_image_url: "https://pbs.twimg.com/profile_images/1/e_normal.jpg",
@@ -307,16 +307,16 @@ describe("通知のプレビュー", () => {
       },
     ],
     [
-      "制御文字を除いてから空白をまとめた表示名",
+      "strips control characters before collapsing whitespace in display names",
       { name: "Example \u202E Name" },
       { author_name: "Example Name" },
     ],
     [
-      "形の違う表示名とアイコンは入れない",
+      "omits invalid display names and avatars",
       { name: "N".repeat(101), profile_image_url: "https://example.com/profile_images/1/e.jpg" },
       {},
     ],
-  ])("メンションのプレビューに、%s を入れる", async (_name, profile, expected) => {
+  ])("mention preview %s", async (_name, profile, expected) => {
     const relay = fakeRelay();
     const payload = event();
     payload.data.includes = Object.assign(payload.data.includes, {
@@ -330,7 +330,7 @@ describe("通知のプレビュー", () => {
     expect(preview).toEqual({ author: "example", excerpt: canary, ...expected });
   });
 
-  it("いいねの表示名とアイコンは、受け手ではなく、いいねした人のものを中継に送る", async () => {
+  it("forwards the profile of the person who liked the post instead of the recipient's", async () => {
     const relay = fakeRelay();
     const liker = { id: "5555555555555555555", username: "liker", protected: false };
     const image = "https://pbs.twimg.com/profile_images/2/liker_normal.jpg";
@@ -353,7 +353,7 @@ describe("通知のプレビュー", () => {
             {
               id: "7777777777777777777",
               author_id: recipient,
-              text: "元のツイート",
+              text: "Original post",
               possibly_sensitive: false,
             },
           ],
@@ -375,7 +375,7 @@ describe("通知のプレビュー", () => {
     expect(relay.sent[0]?.body).toMatchObject({
       preview: {
         author: "liker",
-        excerpt: "元のツイート",
+        excerpt: "Original post",
         author_name: "Liker Name",
         author_image: image,
       },
@@ -384,7 +384,7 @@ describe("通知のプレビュー", () => {
     for (const value of ["Recipient", recipient, liker.id]) expect(sent).not.toContain(value);
   });
 
-  it("国ごとに表示を止めたアカウントは、表示名とアイコンを入れない", async () => {
+  it("omits display names and avatars for accounts withheld in specific countries", async () => {
     const relay = fakeRelay();
     const payload = event();
     payload.data.includes = Object.assign(payload.data.includes, {
@@ -407,7 +407,7 @@ describe("通知のプレビュー", () => {
     });
   });
 
-  it("同じ人の記録のどれかが表示を止めていれば、表示名とアイコンを入れない", async () => {
+  it("omits the display name and avatar if any record for the same user indicates withholding", async () => {
     const relay = fakeRelay();
     const payload = event();
     payload.data.includes = Object.assign(payload.data.includes, {
@@ -431,7 +431,7 @@ describe("通知のプレビュー", () => {
   });
 
   it.each(["post.mention.create", "post.reply.create"])(
-    "%s に非公開投稿者のユーザー名と本文があれば送る",
+    "forwards the protected author's username and text when present in %s",
     async (type) => {
       const relay = fakeRelay();
       const payload = event(type);
@@ -456,7 +456,7 @@ describe("通知のプレビュー", () => {
     },
   );
 
-  it("照会した投稿者の表示名とアイコンも、プレビューに入れる", async () => {
+  it("includes the author's display name and avatar from the lookup", async () => {
     const relay = fakeRelay();
     const payload = event();
     const image = "https://pbs.twimg.com/profile_images/1/e_normal.jpg";
@@ -482,10 +482,10 @@ describe("通知のプレビュー", () => {
     });
   });
 
-  it("メンションは本人や参照先でなく、投稿者と短い本文を中継する", async () => {
+  it("previews the mention's author and a short excerpt without substituting the recipient or referenced post", async () => {
     const relay = fakeRelay();
     const payload = event();
-    payload.data.payload.text = `投稿\n\u202E${"界".repeat(276)}👩🏽‍💻末尾`;
+    payload.data.payload.text = `Hi\n\u202E${"\u754C".repeat(276)}👩🏽‍💻end`;
     payload.data.includes = Object.assign(payload.data.includes, {
       users: [{ id: recipient, username: "recipient", protected: false }, author],
     });
@@ -515,13 +515,13 @@ describe("通知のプレビュー", () => {
     );
     expect(relay.sent).toHaveLength(1);
     expect(relay.sent[0]?.body).toMatchObject({
-      preview: { author: "example", excerpt: `投稿 ${"界".repeat(276)}…` },
+      preview: { author: "example", excerpt: `Hi ${"\u754C".repeat(276)}…` },
     });
-    expect(JSON.stringify(info.mock.calls)).not.toContain("投稿");
+    expect(JSON.stringify(info.mock.calls)).not.toContain("Hi");
   });
 
   it.each(["found", "mismatched", "protected", "unavailable", "redirect", "disabled"])(
-    "返信の投稿者が展開されない場合の照会結果が %s でも配送する",
+    "delivers the reply when its author expansion is missing and lookup yields %s",
     async (result) => {
       const relay = fakeRelay();
       const info = vi.spyOn(console, "info").mockImplementation(() => {});
@@ -532,7 +532,7 @@ describe("通知のプレビュー", () => {
       };
       const fetch = vi.fn(relay.deps.fetch).mockImplementation(async (url, init) => {
         if (String(url) !== lookup) return relay.deps.fetch(url, init);
-        // fetch を差し替えても、workerd が実際に受け付ける設定であることを検証する。
+        // Verify that workerd accepts these options even when the test replaces fetch.
         new Request(url, init);
         if (result === "unavailable") return new Response(null, { status: 429 });
         if (result === "redirect") return Response.redirect("https://other.example/");
@@ -597,11 +597,11 @@ describe("通知のプレビュー", () => {
   );
 });
 
-describe("許可イベントの正規化と再送", () => {
+describe("normalization and retries for allowed events", () => {
   it.each([
     ["post.mention.create", "mention"],
     ["post.reply.create", "reply"],
-  ])("%sは投稿者が不明なら定型通知として中継する", async (kind, type) => {
+  ])("forwards %s as a generic notification when the author is unknown", async (kind, type) => {
     const relay = fakeRelay();
     const payload = event(kind);
     expect((await post(payload, { relay })).status).toBe(200);
@@ -617,7 +617,7 @@ describe("許可イベントの正規化と再送", () => {
     expect(JSON.stringify(relay.queued)).not.toContain(recipient);
     expect(JSON.stringify(relay.queued)).not.toContain(canary);
   });
-  it("本人以外・自己発信・宛先不一致・未許可のイベントを送らない", async () => {
+  it("skips events from self, for other users, with mismatched recipients, or outside the allowlist", async () => {
     const other = event();
     other.data.filter.user_id = "999";
     const self = event();
@@ -634,7 +634,7 @@ describe("許可イベントの正規化と再送", () => {
     }
     expect(relay.sent).toEqual([]);
   });
-  it("時刻の許容境界を守り、署名付きの古いイベント・未来時刻も送らない", async () => {
+  it("enforces clock skew boundaries even for signed events in the past or future", async () => {
     const now = Date.now();
     vi.useFakeTimers({ now, toFake: ["Date"] });
     const relay = fakeRelay();
@@ -652,7 +652,7 @@ describe("許可イベントの正規化と再送", () => {
       vi.useRealTimers();
     }
   });
-  it("配信IDを変えた再送も同じ中継IDになりduplicateとして処理する", async () => {
+  it("deduplicates retries under the same relay ID even when the delivery ID changes", async () => {
     const relay = fakeRelay([
       Response.json({ status: "accepted" }, { status: 202 }),
       Response.json({ status: "duplicate" }, { status: 202 }),
@@ -675,53 +675,56 @@ describe("許可イベントの正規化と再送", () => {
   it.each([
     ["post.mention.create", "post.reply.create"],
     ["post.reply.create", "post.mention.create"],
-  ])("%sから%sへ到着しても同じ通知IDで1件にまとめる", async (first, second) => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    const relay = fakeRelay();
-    for (const kind of [first, second, first])
-      expect((await post(event(kind), { relay })).status).toBe(200);
-    const jobs = relay.queued.map((value) => XJobSchema.parse(value));
-    expect(jobs[0]?.event.post_id).toBe(jobs[1]?.event.post_id);
-    expect(jobs[0]?.event.event_id).toBe(jobs[1]?.event.event_id);
-    expect(jobs[0]?.event.event_id).toBe(jobs[2]?.event.event_id);
-    expect(info.mock.calls.map(([entry]) => entry)).toEqual(
-      [first, second, first].map((kind) =>
-        expect.objectContaining({
-          stage: "enqueued",
-          mention_count: Number(kind === "post.mention.create"),
-          reply_count: Number(kind === "post.reply.create"),
-        }),
-      ),
-    );
-    const logged = JSON.stringify(info.mock.calls);
-    for (const input of jobs) {
-      expect(logged).not.toContain(input.event.event_id);
-      expect(logged).not.toContain(input.event.post_id);
-      expect(logged).not.toContain(input.relay_binding);
-    }
-    const consumer = fakeRelay([
-      Response.json({ status: "accepted" }, { status: 202 }),
-      Response.json({ status: "duplicate" }, { status: 202 }),
-      Response.json({ status: "duplicate" }, { status: 202 }),
-    ]);
-    const messages = jobs.map((body) => ({ body, attempts: 1, ack: vi.fn(), retry: vi.fn() }));
-    await handleXQueue(messages, env(), consumer.deps);
-    expect(consumer.sent.map((sent) => XJobSchema.shape.event.parse(sent.body).event_id)).toEqual(
-      jobs.map((input) => input.event.event_id),
-    );
-    expect(
-      messages.every(
-        (message) => message.ack.mock.calls.length === 1 && message.retry.mock.calls.length === 0,
-      ),
-    ).toBe(true);
-    expect(
-      info.mock.calls
-        .map(([entry]) => entry)
-        .filter((entry) => entry.stage === "delivery")
-        .map((entry) => entry.outcome),
-    ).toEqual(["accepted", "duplicate", "duplicate"]);
-  });
-  it("Queue保存が8秒で終わらなければ503で応答し、後から保存されても同じIDを使う", async () => {
+  ])(
+    "coalesces %s followed by %s into one notification with the same ID",
+    async (first, second) => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const relay = fakeRelay();
+      for (const kind of [first, second, first])
+        expect((await post(event(kind), { relay })).status).toBe(200);
+      const jobs = relay.queued.map((value) => XJobSchema.parse(value));
+      expect(jobs[0]?.event.post_id).toBe(jobs[1]?.event.post_id);
+      expect(jobs[0]?.event.event_id).toBe(jobs[1]?.event.event_id);
+      expect(jobs[0]?.event.event_id).toBe(jobs[2]?.event.event_id);
+      expect(info.mock.calls.map(([entry]) => entry)).toEqual(
+        [first, second, first].map((kind) =>
+          expect.objectContaining({
+            stage: "enqueued",
+            mention_count: Number(kind === "post.mention.create"),
+            reply_count: Number(kind === "post.reply.create"),
+          }),
+        ),
+      );
+      const logged = JSON.stringify(info.mock.calls);
+      for (const input of jobs) {
+        expect(logged).not.toContain(input.event.event_id);
+        expect(logged).not.toContain(input.event.post_id);
+        expect(logged).not.toContain(input.relay_binding);
+      }
+      const consumer = fakeRelay([
+        Response.json({ status: "accepted" }, { status: 202 }),
+        Response.json({ status: "duplicate" }, { status: 202 }),
+        Response.json({ status: "duplicate" }, { status: 202 }),
+      ]);
+      const messages = jobs.map((body) => ({ body, attempts: 1, ack: vi.fn(), retry: vi.fn() }));
+      await handleXQueue(messages, env(), consumer.deps);
+      expect(consumer.sent.map((sent) => XJobSchema.shape.event.parse(sent.body).event_id)).toEqual(
+        jobs.map((input) => input.event.event_id),
+      );
+      expect(
+        messages.every(
+          (message) => message.ack.mock.calls.length === 1 && message.retry.mock.calls.length === 0,
+        ),
+      ).toBe(true);
+      expect(
+        info.mock.calls
+          .map(([entry]) => entry)
+          .filter((entry) => entry.stage === "delivery")
+          .map((entry) => entry.outcome),
+      ).toEqual(["accepted", "duplicate", "duplicate"]);
+    },
+  );
+  it("returns 503 after an eight-second enqueue timeout and preserves the ID if enqueue completes later", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const relay = fakeRelay();
     const entered = Promise.withResolvers<void>();
@@ -743,7 +746,7 @@ describe("許可イベントの正規化と再送", () => {
       vi.useRealTimers();
     }
   });
-  it("Queueへ保存できないときは503で、成功と応答しない", async () => {
+  it("returns 503 when enqueue fails", async () => {
     const relay = fakeRelay();
     relay.deps.enqueueX = async () => {
       throw new Error(canary);
@@ -753,7 +756,7 @@ describe("許可イベントの正規化と再送", () => {
     expect(response.headers.get("Retry-After")).toBe("60");
     expect(relay.sent).toEqual([]);
   });
-  it.each(["", "0", "01", "abc", "1".repeat(20)])("不正なツイートID %sを中継しない", async (id) => {
+  it.each(["", "0", "01", "abc", "1".repeat(20)])("skips invalid post ID %s", async (id) => {
     const payload = event();
     payload.data.payload.id = id;
     const relay = fakeRelay();
@@ -762,11 +765,11 @@ describe("許可イベントの正規化と再送", () => {
   });
 });
 
-describe("フォロー通知のプレビュー", () => {
+describe("follow notification previews", () => {
   const actor = "3333333333333333333";
   const image = "https://pbs.twimg.com/profile_images/1/example_normal.jpg";
   const follower = { id: actor, username: "ExampleUser", protected: true };
-  const profile = { ...follower, name: "表示名", profile_image_url: image };
+  const profile = { ...follower, name: "Display Name", profile_image_url: image };
   const handle = { follower_username: follower.username };
   const full = { ...handle, follower_name: profile.name, follower_image: image };
   const withheld = { country_codes: ["DE"] };
@@ -812,16 +815,16 @@ describe("フォロー通知のプレビュー", () => {
     return { event_id, fields };
   }
 
-  it("非公開のフォロー元も表示し、プレビューを切ると同じイベント ID でユーザー名だけ送る", async () => {
-    const enabled = await deliver({ ...profile, name: "  表\n\u202E 示名 " }, []);
-    expect(enabled.fields).toEqual({ ...full, follower_name: "表 示名" });
+  it("shows protected followers and keeps only the username with the same event ID when previews are off", async () => {
+    const enabled = await deliver({ ...profile, name: "  Display\n\u202E Name " }, []);
+    expect(enabled.fields).toEqual({ ...full, follower_name: "Display Name" });
     expect(await deliver(profile, [], false)).toEqual({
       event_id: enabled.event_id,
       fields: handle,
     });
   });
 
-  it("同じ ID とユーザー名の展開情報だけで補い、フォロー元にある値を優先する", async () => {
+  it("prefers follower fields and fills gaps only from expansions matching ID and username", async () => {
     const users = [
       { ...profile, id: recipient, name: canary, withheld },
       {
@@ -835,7 +838,7 @@ describe("フォロー通知のプレビュー", () => {
     expect((await deliver({ id: actor }, [profile])).fields).toEqual(full);
   });
 
-  it("展開情報が省略された場合と 100 件までは送るが、上限を超えたらユーザー名だけにする", async () => {
+  it("uses profiles with zero to 100 expansions and falls back to username alone above that limit", async () => {
     const users = Array.from({ length: 100 }, (_, i) => ({ id: String(i + 1) }));
     expect((await deliver(profile, undefined)).fields).toEqual(full);
     expect((await deliver(profile, users)).fields).toEqual(full);
@@ -856,12 +859,12 @@ describe("フォロー通知のプレビュー", () => {
       { ...handle, follower_name: profile.name },
     ],
     [{ ...profile, profile_image_url: "https://other.example/a.jpg", name: 42 }, [], handle],
-  ])("表示制限と不正な項目を除いて送る (%#)", async (source, users, expected) => {
+  ])("excludes withheld and invalid fields (%#)", async (source, users, expected) => {
     expect((await deliver(source, users)).fields).toEqual(expected);
   });
 });
 
-describe("通知種類の許可リスト", () => {
+describe("notification type allowlist", () => {
   const actor = "3333333333333333333";
   const original = "4444444444444444444";
   const payloads = {
@@ -882,23 +885,23 @@ describe("通知種類の許可リスト", () => {
     "follow.follow": { source: { data: { id: actor } }, target: { data: { id: recipient } } },
   };
   it.each([
-    ["post.quote.create", "quote", "引用の本文"],
-    ["post.repost.create", "retweet", "元のツイート"],
-    ["like.create", "like", "元のツイート"],
-  ] as const)("%s の本文を非公開アカウントでも中継する", async (event_type, type, excerpt) => {
+    ["post.quote.create", "quote", "Quote text"],
+    ["post.repost.create", "retweet", "Original post"],
+    ["like.create", "like", "Original post"],
+  ] as const)("forwards %s text even for protected accounts", async (event_type, type, excerpt) => {
     const actorID = event_type === "like.create" ? actor : event().data.payload.author_id;
     const input = {
       data: {
         ...event().data,
         event_type,
-        payload: { ...payloads[event_type], text: "引用の本文", possibly_sensitive: true },
+        payload: { ...payloads[event_type], text: "Quote text", possibly_sensitive: true },
         includes: {
           users: [
             { id: recipient, username: "recipient", protected: true },
             { id: actorID, username: "example", protected: true },
           ],
           tweets: [
-            { id: original, author_id: recipient, text: "元のツイート", possibly_sensitive: true },
+            { id: original, author_id: recipient, text: "Original post", possibly_sensitive: true },
           ],
         },
       },
@@ -918,7 +921,7 @@ describe("通知種類の許可リスト", () => {
     expect(relay.sent[0]?.body).toMatchObject({ type, preview: { author: "example", excerpt } });
   });
 
-  it("いいねの元ツイートに閲覧範囲と国別制限が付いていても受信した本文を使う", async () => {
+  it("uses the supplied text for likes even when the original post has audience and country restrictions", async () => {
     const relay = fakeRelay();
     const fetch = vi.fn<typeof globalThis.fetch>();
     const input = {
@@ -962,7 +965,7 @@ describe("通知種類の許可リスト", () => {
   });
 
   it.each(["public", "sensitive", "restricted", "withheld", "wrongAuthor", "disabled"])(
-    "いいねで元のツイートを照会できる場合にだけ本文を表示する (%s)",
+    "previews a liked post only when the original can be retrieved (%s)",
     async (mode) => {
       const relay = fakeRelay();
       const input = {
@@ -991,7 +994,7 @@ describe("通知種類の許可リスト", () => {
             possibly_sensitive: mode === "sensitive",
             ...(mode === "restricted" ? { scopes: { followers: true } } : {}),
             ...(mode === "withheld" ? { withheld: { country_codes: ["DE"] } } : {}),
-            text: "元のツイート",
+            text: "Original post",
           },
         }),
       );
@@ -1010,7 +1013,7 @@ describe("通知種類の許可リスト", () => {
       expect(XJobSchema.parse(relay.queued[0]).event.preview).toEqual(
         mode === "disabled" || mode === "wrongAuthor"
           ? undefined
-          : { author: "example", excerpt: "元のツイート" },
+          : { author: "example", excerpt: "Original post" },
       );
     },
   );
@@ -1020,23 +1023,26 @@ describe("通知種類の許可リスト", () => {
     ["post.repost.create", "retweet", original],
     ["like.create", "like", original],
     ["follow.follow", "follow", undefined],
-  ] as const)("%s は明示的に有効な配送先にだけ送る", async (event_type, type, postID) => {
-    const input = { data: { ...event().data, event_type, payload: payloads[event_type] } };
-    const relay = fakeRelay();
-    expect(await (await post(input, { relay })).json()).toEqual({ counts: { dropped: 1 } });
-    expect(relay.queued).toHaveLength(0);
-    const environment = { ...env(), X_NOTIFICATION_TYPES: type };
-    expect(await (await post(input, { relay, environment })).json()).toEqual({
-      counts: { queued: 1 },
-    });
-    const queued = XJobSchema.parse(relay.queued[0]);
-    expect(queued.event.type).toBe(type);
-    expect(queued.event.post_id).toBe(postID);
-    const message = { body: relay.queued[0], attempts: 1, ack: vi.fn(), retry: vi.fn() };
-    await handleXQueue([message], { ...environment, X_NOTIFICATION_TYPES: "" }, relay.deps);
-    expect(message.ack).toHaveBeenCalledOnce();
-    expect(relay.sent).toHaveLength(0);
-  });
+  ] as const)(
+    "forwards %s only to destinations that explicitly enable it",
+    async (event_type, type, postID) => {
+      const input = { data: { ...event().data, event_type, payload: payloads[event_type] } };
+      const relay = fakeRelay();
+      expect(await (await post(input, { relay })).json()).toEqual({ counts: { dropped: 1 } });
+      expect(relay.queued).toHaveLength(0);
+      const environment = { ...env(), X_NOTIFICATION_TYPES: type };
+      expect(await (await post(input, { relay, environment })).json()).toEqual({
+        counts: { queued: 1 },
+      });
+      const queued = XJobSchema.parse(relay.queued[0]);
+      expect(queued.event.type).toBe(type);
+      expect(queued.event.post_id).toBe(postID);
+      const message = { body: relay.queued[0], attempts: 1, ack: vi.fn(), retry: vi.fn() };
+      await handleXQueue([message], { ...environment, X_NOTIFICATION_TYPES: "" }, relay.deps);
+      expect(message.ack).toHaveBeenCalledOnce();
+      expect(relay.sent).toHaveLength(0);
+    },
+  );
 
   it.each([
     ["ExampleUser", false],
@@ -1047,7 +1053,7 @@ describe("通知種類の許可リスト", () => {
     ["ExampleUser", undefined],
     ["ExampleUser", "false"],
   ])(
-    "公開状態にかかわらず有効なフォロー元ユーザー名を中継する (%s, %s)",
+    "forwards valid follower usernames regardless of profile visibility (%s, %s)",
     async (username, isProtected) => {
       const relay = fakeRelay();
       const environment = { ...env(), X_NOTIFICATION_TYPES: "follow" };
@@ -1080,7 +1086,7 @@ describe("通知種類の許可リスト", () => {
   );
 
   it.each([0, 2])(
-    "旧中継がユーザー名付きフォローを拒んだら同じイベント ID で送る (一時障害 %s 回)",
+    "preserves the event ID if a legacy relay rejects follower usernames after %s transient failures",
     async (failures) => {
       const relay = fakeRelay([
         ...Array.from(
@@ -1121,7 +1127,7 @@ describe("通知種類の許可リスト", () => {
     },
   );
 
-  it("X Chat の再送は同じ通知 ID にし、隣り合う Snowflake は区別する", async () => {
+  it("deduplicates X Chat retries and distinguishes adjacent Snowflake IDs", async () => {
     const relay = fakeRelay();
     const environment = {
       ...env(),
@@ -1161,7 +1167,7 @@ describe("通知種類の許可リスト", () => {
   });
 
   it.each(["", "0", "01", "-1", "abc", "1".repeat(20), 123])(
-    "X Chat の不正な ID %s を配信 ID で補わない",
+    "never substitutes a delivery ID for invalid X Chat ID %s",
     async (id) => {
       const relay = fakeRelay();
       const response = await post(
@@ -1178,7 +1184,7 @@ describe("通知種類の許可リスト", () => {
     },
   );
 
-  it("DM は宛先を確認し、本文・X Chat の暗号文・トークンを転送しない", async () => {
+  it("checks the DM recipient without forwarding message text, X Chat ciphertext, or tokens", async () => {
     const relay = fakeRelay([
       Response.json({}, { status: 202 }),
       Response.json({}, { status: 202 }),
@@ -1252,7 +1258,7 @@ describe("通知種類の許可リスト", () => {
       expect(JSON.stringify(body)).not.toContain("private-");
     }
   });
-  it("DM プレビューを設定したルートだけに暗号化し、解除・鍵交換したルートは定型通知に戻す", async () => {
+  it("encrypts previews only for enabled routes and falls back to generic notifications on removal or key rotation", async () => {
     const relay = fakeRelay([
       Response.json({}, { status: 202 }),
       Response.json({}, { status: 202 }),
@@ -1341,7 +1347,7 @@ describe("通知種類の許可リスト", () => {
     { large: true, separator: ":", id: undefined },
     { large: false, separator: "-", id: "2222222222222222222" },
   ])(
-    "X Chat を端末ルートで暗号化し、大きな鍵変更は省く（区切り $separator、大きな鍵変更 $large）",
+    "encrypts X Chat per device route and omits oversized key changes (separator $separator, large key change $large)",
     async ({ large, separator, id }) => {
       const relay = fakeRelay();
       const key = new Uint8Array(32).fill(7);
@@ -1406,8 +1412,8 @@ describe("通知種類の許可リスト", () => {
   );
 });
 
-describe("DM プレビューの配送設定", () => {
-  it("不正な鍵や使い回された鍵だけを無効にして配送ルートは維持する", () => {
+describe("DM preview delivery settings", () => {
+  it("disables only invalid or reused keys while preserving delivery routes", () => {
     const duplicate = "A".repeat(43);
     const valid = `${"B".repeat(42)}A`;
     const keys = [duplicate, duplicate, "invalid", valid];
@@ -1431,7 +1437,7 @@ describe("DM プレビューの配送設定", () => {
   });
 });
 
-describe("Xアカウントごとの複数端末配送", () => {
+describe("multi-device delivery by X account", () => {
   const other = "4444444444444444444";
   const phone = {
     relay_token: `tsr_${"A".repeat(43)}`,
@@ -1454,7 +1460,7 @@ describe("Xアカウントごとの複数端末配送", () => {
       X_RELAY_ROUTES: JSON.stringify(value),
     });
 
-  it("署名された受信者の端末だけに送り、同じ端末上の別アカウントと混ぜない", async () => {
+  it("delivers only to the signed recipient's devices and isolates other accounts on the same device", async () => {
     const relay = fakeRelay();
     const configured = environment({
       ...routes,
@@ -1488,7 +1494,7 @@ describe("Xアカウントごとの複数端末配送", () => {
     expect(firstJob?.event.event_id).not.toBe(thirdJob?.event.event_id);
   });
 
-  it("資格情報を変えた端末への古いjobだけを破棄する", async () => {
+  it("drops stale jobs only for the device whose credential changed", async () => {
     const relay = fakeRelay();
     await post(event(), { environment: environment(), relay });
     const jobs = relay.queued.map((body) => ({ body, attempts: 1, ack: vi.fn(), retry: vi.fn() }));
@@ -1502,7 +1508,7 @@ describe("Xアカウントごとの複数端末配送", () => {
     expect(relay.sent[0]?.body).toMatchObject({ route_id: phone.route_id });
   });
 
-  it("複数配送先へ切り替えても、切り替え前の通知を元の端末だけに届ける", async () => {
+  it("keeps earlier notifications on the original device when switching to multiple destinations", async () => {
     const relay = fakeRelay();
     const legacy = testEnv({ ENABLE_X_ACTIVITY: "true", RELAY_TOKEN: phone.relay_token });
     expect((await post(event(), { environment: legacy, relay })).status).toBe(200);
@@ -1529,7 +1535,7 @@ describe("Xアカウントごとの複数端末配送", () => {
     expect(relay.sent).toHaveLength(1);
   });
 
-  it("曖昧な配送先を拒む", async () => {
+  it("rejects ambiguous destinations", async () => {
     const relay = fakeRelay();
     for (const value of [
       {},
@@ -1543,7 +1549,7 @@ describe("Xアカウントごとの複数端末配送", () => {
   });
 });
 
-describe("DM の送った人", () => {
+describe("DM sender", () => {
   const sender = "5555555555555555555";
   const image = "https://pbs.twimg.com/profile_images/1/example_normal.jpg";
   const key = new Uint8Array(32).fill(9);
@@ -1590,7 +1596,9 @@ describe("DM の送った人", () => {
       },
     });
 
-  /** Webhook を送り、キューに積んだ通知と、端末の鍵で開いた中身を返す。 */
+  /**
+   * Send a webhook and return the queued notification and payload decrypted with the device key.
+   */
   async function deliver(input: unknown, env: Env, fetch: typeof globalThis.fetch) {
     const relay = fakeRelay();
     expect(
@@ -1617,7 +1625,7 @@ describe("DM の送った人", () => {
     return { job, plain: JSON.parse(new TextDecoder().decode(plaintext)) };
   }
 
-  it("送った人の名前とアイコンを引き、端末向けの暗号文にだけ入れる", async () => {
+  it("looks up the sender's name and avatar and includes them only in the encrypted device payload", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(profile());
     const { job, plain } = await deliver(legacy, environment(), fetch);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -1638,7 +1646,7 @@ describe("DM の送った人", () => {
       expect(visible).not.toContain(value);
   });
 
-  it("X Chat でも送った人を入れる", async () => {
+  it("includes the sender for X Chat", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(profile());
     const chat = {
       sender_id: sender,
@@ -1665,10 +1673,10 @@ describe("DM の送った人", () => {
   });
 
   it.each([
-    ["引けない", () => Response.json({}, { status: 404 })],
-    ["別の人が返る", () => profile({ id: "7777777777777777777" })],
-    ["@ユーザー名の形が違う", () => profile({ username: "not a handle" })],
-  ])("送った人を%sときは、送った人なしで本文を送る", async (_name, respond) => {
+    ["lookup fails", () => Response.json({}, { status: 404 })],
+    ["lookup returns a different user", () => profile({ id: "7777777777777777777" })],
+    ["the username is invalid", () => profile({ username: "not a handle" })],
+  ])("delivers the message without sender details when %s", async (_name, respond) => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => respond());
     const { plain } = await deliver(legacy, environment(), fetch);
     expect(plain).toMatchObject({ kind: "legacy", excerpt: canary });
@@ -1676,10 +1684,10 @@ describe("DM の送った人", () => {
   });
 
   it.each([
-    ["プレビューが無効", environment({ ENABLE_X_NOTIFICATION_PREVIEW: "false" })],
-    ["トークンがない", environment({ X_PREVIEW_BEARER_TOKEN: "" })],
-    ["本文表示の鍵がない", environment({}, false)],
-  ])("%sときは送った人を引かない", async (_name, env) => {
+    ["previews are disabled", environment({ ENABLE_X_NOTIFICATION_PREVIEW: "false" })],
+    ["the token is missing", environment({ X_PREVIEW_BEARER_TOKEN: "" })],
+    ["the preview key is missing", environment({}, false)],
+  ])("skips sender lookup when %s", async (_name, env) => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(profile());
     await deliver(legacy, env, fetch);
     expect(fetch).not.toHaveBeenCalled();
@@ -1687,12 +1695,12 @@ describe("DM の送った人", () => {
 
   it.each([
     ["http", "http://pbs.twimg.com/profile_images/1/example_normal.jpg"],
-    ["ほかのホスト", "https://example.com/profile_images/1/example_normal.jpg"],
-    ["アイコン以外のパス", "https://pbs.twimg.com/media/example.jpg"],
-    ["クエリ付き", `${image}?name=large`],
-    ["末尾が空のクエリ", `${image}?`],
-    ["末尾が空のフラグメント", `${image}#`],
-  ])("アイコンの URL が%sなら入れない", async (_name, url) => {
+    ["a different host", "https://example.com/profile_images/1/example_normal.jpg"],
+    ["a non-profile path", "https://pbs.twimg.com/media/example.jpg"],
+    ["a query string", `${image}?name=large`],
+    ["an empty trailing query", `${image}?`],
+    ["an empty trailing fragment", `${image}#`],
+  ])("omits an avatar URL with %s", async (_name, url) => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(profile({ profile_image_url: url }));
@@ -1700,10 +1708,10 @@ describe("DM の送った人", () => {
     expect(plain.sender).toEqual({ id: sender, name: "Example Name", username: "example" });
   });
 
-  it("名前の制御文字は除き、長すぎる名前は入れない", async () => {
+  it("strips control characters from names and omits oversized names", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(profile({ name: "  Exa\u0000mple‮ Name  " }))
+      .mockResolvedValueOnce(profile({ name: "  Exa\u0000mple\u202E Name  " }))
       .mockResolvedValueOnce(profile({ name: "N".repeat(101) }));
     expect((await deliver(legacy, environment(), fetch)).plain.sender.name).toBe("Example Name");
     expect((await deliver(legacy, environment(), fetch)).plain.sender).not.toHaveProperty("name");
@@ -1734,7 +1742,7 @@ describe("DM の送った人", () => {
     profile_image_url: image,
   };
 
-  it("通常の DM は、Webhook に入っている送った人を使い、照会しない", async () => {
+  it("uses the sender in a classic DM webhook without a lookup", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(profile());
     const { plain } = await deliver(
       withUsers({ [sender]: { data: senderRecord }, [recipient]: { data: { id: recipient } } }),
@@ -1745,7 +1753,7 @@ describe("DM の送った人", () => {
     expect(plain.sender).toEqual(senderRecord);
   });
 
-  it("Webhook の送った人が別の人なら使わず、照会する", async () => {
+  it("looks up the sender if the webhook includes the wrong user", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(profile());
     const { plain } = await deliver(
       withUsers({ [sender]: { data: { ...senderRecord, id: recipient } } }),
@@ -1756,7 +1764,7 @@ describe("DM の送った人", () => {
     expect(plain.sender.username).toBe("example");
   });
 
-  it("本文のない通常の DM でも、送った人だけを届ける", async () => {
+  it("delivers the sender even for a classic DM without text", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     const { job, plain } = await deliver(
       withUsers({ [sender]: { data: senderRecord } }, null),
@@ -1770,7 +1778,7 @@ describe("DM の送った人", () => {
     });
   });
 
-  it("本文も送った人もない通常の DM は、暗号文を付けない", async () => {
+  it("omits ciphertext for a classic DM with neither text nor sender", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(Response.json({}, { status: 404 }));
@@ -1778,7 +1786,7 @@ describe("DM の送った人", () => {
     expect(job.event.dm_preview).toBeUndefined();
   });
 
-  it("同じ人からの DM が 1 件の Webhook に並んでも、照会は 1 回にする", async () => {
+  it("looks up each sender once per webhook even for multiple DMs", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => profile());
     const relay = fakeRelay();
     const message = legacy.data.payload.direct_message_events[0];
@@ -1799,7 +1807,7 @@ describe("DM の送った人", () => {
     for (const job of relay.queued) expect(XJobSchema.parse(job).event.dm_preview).toBeDefined();
   });
 
-  it("鍵のあるルートとないルートが混ざっても、照会は 1 回で、送った人は鍵のあるルートにだけ入る", async () => {
+  it("looks up the sender once and includes details only for routes with keys", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => profile());
     const relay = fakeRelay();
     const plainRoute = {
@@ -1822,7 +1830,7 @@ describe("DM の送った人", () => {
     ).toBeUndefined();
   });
 
-  it("X Chat で会話や鍵の版がなければ、照会しない", async () => {
+  it("skips sender lookup for X Chat without a conversation or key version", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(profile());
     await deliver(
       {
@@ -1838,7 +1846,7 @@ describe("DM の送った人", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("照会が 1 秒で打ち切られても、送った人なしで本文を届ける", async () => {
+  it("delivers text without sender details after a one-second lookup timeout", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(
       (_input, init) =>
         new Promise((_resolve, reject) => {
@@ -1850,7 +1858,7 @@ describe("DM の送った人", () => {
     expect(plain).not.toHaveProperty("sender");
   });
 
-  it("正規化で伸びて長すぎるアイコンの URL は入れない", async () => {
+  it("omits avatar URLs that exceed the length limit after normalization", async () => {
     const long = `https://pbs.twimg.com/profile_images/1/${"\u00e9".repeat(120)}_normal.jpg`;
     expect(long.length).toBeLessThanOrEqual(512);
     expect(new URL(long).href.length).toBeGreaterThan(512);
@@ -1861,7 +1869,7 @@ describe("DM の送った人", () => {
     expect(plain.sender).not.toHaveProperty("profile_image_url");
   });
 
-  it("送った人の ID・名前・@ユーザー名・アイコン・トークンを、ログにも中継にも出さない", async () => {
+  it("keeps sender IDs, names, usernames, avatars, and tokens out of logs and the relay", async () => {
     const lines: unknown[] = [];
     for (const level of ["log", "info", "warn", "error"] as const)
       vi.spyOn(console, level).mockImplementation((...args) => {

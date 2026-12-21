@@ -1,4 +1,4 @@
-/** 本文を、上限の大きさまで読む。越えたら undefined。 */
+/** Read up to the body size limit. Return undefined if the body exceeds it. */
 export async function readBody(
   request: Request | Response,
   maxBytes: number,
@@ -32,8 +32,8 @@ export async function readBody(
 }
 
 /**
- * 残った本文を捨てる。読み始めた本文はロックされていて、`cancel()` が reject するので、握りつぶす
- * (読み終えた後に呼んでも、処理を止めない)。
+ * Discard the remaining body. A reader may still hold the lock after reading, so ignore rejections
+ * from cancel().
  */
 export async function discardBody(response: Response | undefined): Promise<void> {
   await response?.body?.cancel().catch(() => {});

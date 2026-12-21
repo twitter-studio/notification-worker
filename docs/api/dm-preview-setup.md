@@ -1,46 +1,68 @@
-# DM通知の本文表示を設定するAPI
+# DM notification preview setup API
 
-Tweetbox は `GET /v1/pairing` で `version` が 4 以上、`dm_preview_setup` が `true` の Worker で利用する。各APIはPOST、JSON、`Authorization: Bearer <接続済み端末の管理キー>` を要求する。応答は常に `Cache-Control: no-store`。運営APIへ送らない。
+Tweetbox uses this API when `GET /v1/pairing` reports `version` 4 or later and `dm_preview_setup` is `true`. All endpoints require POST, JSON, and `Authorization: Bearer <connected device's management key>`. Responses always include `Cache-Control: no-store`. Keep these requests off the operator's API.
 
-| パス                            | 本文                                                                                                                                              | 成功応答                                                                                                                   |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `/v1/pairing/dm-preview/start`  | `route_id`（UUID）、`request_id`（UUID）、`app_state`（22〜128文字のBase64URL乱数）。接続のログインで続けるときは `use_connect_login`（`true`）も | 201 `{"url":"https://<このWorker>/dm-preview?state=<不透明な値>"}`。`use_connect_login` のときは 201 `{"authorized":true}` |
-| `/v1/pairing/dm-preview/finish` | 上記3項目と `key`（端末内で生成した32バイト一時鍵のBase64）                                                                                       | 200 `application/octet-stream` の暗号文（12バイトnonce + AES-GCM暗号文 + 16バイトtag）                                     |
-| `/v1/pairing/dm-preview/cancel` | 最初の3項目                                                                                                                                       | 204                                                                                                                        |
+| Path                            | Request body                                                                                                                                               | Success response                                                                                                            |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `/v1/pairing/dm-preview/start`  | `route_id` (UUID), `request_id` (UUID), and `app_state` (22–128 random Base64URL characters). Add `use_connect_login` (`true`) to reuse the pairing login. | 201 `{"url":"https://<this-worker>/dm-preview?state=<opaque-value>"}` or 201 `{"authorized":true}` with `use_connect_login` |
+| `/v1/pairing/dm-preview/finish` | The first three fields above plus `key` (Base64 of a 32-byte ephemeral key generated on the device)                                                        | 200 `application/octet-stream` containing a 12-byte nonce, AES-GCM ciphertext, and a 16-byte tag                            |
+| `/v1/pairing/dm-preview/cancel` | The first three fields                                                                                                                                     | 204                                                                                                                         |
 
-JSON本文は1KiB以下。PINや復元した秘密鍵は送らない。`request_id` と `app_state` は最初から最後まで同じ値を使う。Workerから受け取ったURLは、元のWorkerと同じHTTPS originで、`/dm-preview` のURLか確認してから開く。
+Limit the JSON body to 1 KiB. Never send a PIN or recovered private key. Use the same `request_id` and `app_state` throughout. Before opening a URL returned by the Worker, check that its HTTPS origin matches the original Worker and its path is `/dm-preview`.
 
-アプリはASWebAuthenticationSessionでURLを開く。Workerは確認ページを出さずにTwitterの許可の画面へ送り (2026-11-12)、PKCE・ブラウザCookieを検証し、Twitterから戻った認可コードを短期間だけ保管する。戻り先は `tweetbox-worker://dm-preview?state=<app_state>`。失敗時は `error=denied` も付く。`/dm-preview` を開いたときや戻り先で、認証前の入口の上限 (`CONNECT_LIMITER`) に当たったときは `error=rate_limited` を付けて戻す (Xで断られた戻り先は `error=denied`)。アプリは待つように伝える。上限の中では書き込まないので、要求は10分で切れるか、同じルートの次の `/start` で置き換わる。どの要求か分からないときや、ログインを始めたブラウザでないときは、待つように書いた文のページ (429) を出す (#84)。戻り先のスキーム・host・state・引数の重複を照合してから `/finish` を呼ぶ。カスタムURLに一時鍵や暗号文は載せない。
+The app opens the URL in ASWebAuthenticationSession. Since 2026-11-12 the Worker redirects directly to Twitter's consent screen without an intermediate confirmation page. It verifies PKCE and the browser cookie and retains Twitter's authorization code only briefly. The callback is `tweetbox-worker://dm-preview?state=<app_state>`. On failure, the callback also includes `error=denied`. If the pre-authentication rate limit (`CONNECT_LIMITER`) is reached when opening `/dm-preview` or handling the callback, the Worker returns `error=rate_limited`. A denial from X returns `error=denied`. The app asks the user to wait. The Worker makes no writes while rate-limited, so the request expires in 10 minutes or is replaced by the next `/start` for the same route. If the Worker cannot identify the request or the browser differs from the one that started sign-in, it displays a plain-text page asking the user to wait (429, #84). Check the callback scheme, host, state, and duplicate parameters before calling `/finish`. Never include the ephemeral key or ciphertext in the custom URL.
 
-## 接続のログインで続けて設定する (2026-11-12)
+## Reuse the pairing login (2026-11-12)
 
-capability `dm_preview_login: true` があるWorkerでは、初めて接続するときのXのログインを、そのまま本文の設定に使える。利用者がXに2回ログインしなくて済むようにするため（ADR-0009の2026-11-12の変更）。
+A Worker advertising `dm_preview_login: true` lets the app reuse the initial X sign-in for DM preview setup. This saves the user a second sign-in (ADR-0009, change of 2026-11-12).
 
-1. アプリは、接続の `/connect` に `dm_preview=1` を付け、ブラウザを開く最初の要求に、見出し `X-Tweetbox-Management-Key: <管理キー>` を付ける (ASWebAuthenticationSessionの追加の見出し)。DMを選んだ接続でだけ受け、DMがなければ `error=invalid_request` で戻す。見出しの管理キーのハッシュが `management_hash` と合わなければ、接続は続けるが、許可は持たない (他人が作ったリンクには、見出しを付けられない。ADR-0008)。
-2. Workerは、接続を終えてコードを出した後、そのログインの読み取りトークンを、接続した管理キー・本人・出したコードに結び付けて20秒だけ持つ。Durable Objectのメモリだけに置き、ストレージには書かない。期限の切れたものは、alarmでも消す。DMを選んだ接続のscopeは、本文の設定のscope（`tweet.read`、`users.read`、`dm.read`）を含む。含まなければ持たない。
-3. アプリは接続の後、`/start` に `"use_connect_login": true` を付ける。同じ管理キーと本人の許可があり、ルートがそのログインで出したコードでつないだものなら、許可をこの要求に移して `201 {"authorized":true}` を返す。`/connect` の管理キーのハッシュは外から指定できるので、同じ管理キーで前からルートを持つ人が、本人のログインの許可を横から使えないようにする。ブラウザは開かず、そのまま `/finish` を呼ぶ。本人は接続のときに確かめてあるので、`/finish` はトークンの交換と本人の読み直しをしない。
-4. 許可がない（見出しがなかった、期限切れ、Durable Objectの入れ替わり、使った後、ルートがそのログインのコードでつないだものでない）ときは410を返す。ルートを持たない管理キーは、ルートの照合で先に404になる。許可を使う `/start` は、成功しても410でも開始間隔（30秒）を使わない。アプリがすぐ、ブラウザでのログイン（`use_connect_login` なし）に戻れるようにするため。許可を使う回もXのログインが要り、IPごとの上限（`CONNECT_LIMITER`）にも掛かる。`/cancel` は、移した許可も捨てる。移した後に `/finish` の前に期限が切れたら、`/finish` は410を返し、アプリはブラウザでのログインに戻る。
+1. The app adds `dm_preview=1` to the pairing `/connect` URL and `X-Tweetbox-Management-Key: <management-key>` to the first request that opens the browser, using the additional headers in ASWebAuthenticationSession. The Worker accepts this option only when DMs are selected. Otherwise, it returns `error=invalid_request`. If the key in the header does not hash to `management_hash`, pairing continues without retaining the grant. A link constructed by someone else cannot add this header (ADR-0008).
+2. After completing the connection flow and issuing a code, the Worker retains the login's read token for just 20 seconds, bound to the management key, account owner, and issued code. It keeps the token only in Durable Object memory and never writes it to storage. An alarm also clears expired entries. A connection with DMs selected includes the preview setup scopes (`tweet.read`, `users.read`, `dm.read`). The Worker discards grants missing these scopes.
+3. After pairing, the app calls `/start` with `"use_connect_login": true`. If the grant matches the management key and account owner and the route was paired with the code issued by that login, the Worker transfers the grant to this request and returns `201 {"authorized":true}`. A caller can supply the management key hash externally to `/connect`. Binding the route to the issued code prevents someone with a preexisting route under that key from using the owner's login grant. The app proceeds to `/finish` without opening a browser. Pairing already verified the user's identity, so `/finish` skips token exchange and identity lookup.
+4. A missing grant returns 410. Possible causes include a missing header, expiry, replacement of the Durable Object instance, prior use, or pairing the route with a different login code. A management key without a route fails the earlier route check with 404. A `/start` that requests grant reuse does not consume the 30-second start interval on success or 410. The app can immediately fall back to browser sign-in by omitting `use_connect_login`. Reuse still requires X sign-in and remains subject to the per-IP limit (`CONNECT_LIMITER`). `/cancel` discards the transferred grant. If it expires before `/finish`, that call returns 410 and the app falls back to browser sign-in.
 
-後から設定し直すときは、今までどおりブラウザでログインする。
+Subsequent reconfiguration still uses browser sign-in.
 
-## 期限と制限
+## Expiration and limits
 
-設定要求は10分で失効し、認可コードを受け取った後は20秒以内に `/finish` を呼ぶ。要求は使い切り。途中で接続解除された場合も無効。端末ごとの開始間隔は30秒以上（接続のログインの許可を使う `/start` を除く）、認証前の入口は既存の `CONNECT_LIMITER` でも制限する。
+Setup requests expire in 10 minutes. Call `/finish` within 20 seconds of receiving the authorization code. Requests are single-use. Disconnecting mid-flow invalidates them. Allow at least 30 seconds between starts on the same device, except for `/start` requests that reuse the pairing login. The existing `CONNECT_LIMITER` also applies to pre-authentication endpoints.
 
-エラー: 400/422（不正な要求）、401（管理キーの形が不正）、403（読み取り認可・本人確認に失敗）、404（未対応/接続なし）、409（同アカウントの処理中）、410（期限切れ/取消/再利用）、413（サイズ超過）、429（上限）、503（上流の失敗）。アプリは機密情報を表示せず、再設定やWorker更新を案内する。
+| HTTP status | Meaning                                               |
+| ----------- | ----------------------------------------------------- |
+| 400 / 422   | Invalid request                                       |
+| 401         | Invalid management key format                         |
+| 403         | Read authorization or identity check failed           |
+| 404         | Unsupported or disconnected                           |
+| 409         | Another operation is in progress for the same account |
+| 410         | Expired, cancelled, or reused                         |
+| 413         | Size limit exceeded                                   |
+| 429         | Rate limit exceeded                                   |
+| 503         | Upstream failure                                      |
 
-取得するのは本人のPIN復旧設定、署名公開鍵、最近20件の1対1の会話の暗号化された鍵変更。本文設定用のアクセストークンや取得結果は永続保存しない（接続のログインで得たアクセストークンはメモリに20秒だけ持つ）。Webhook の許可の更新に使う更新トークンは、利用者の Worker の Durable Object に保存する。トークン交換後の本人照合を済ませてから読み取る。暗号文はTweetboxの既存 `twitter-studio/x-chat-setup/v1` の追加認証データ（本人、配送先UUID、要求UUID）に結び付く。
+The app guides the user to repeat setup or update the Worker without displaying sensitive data.
 
-端末がPINで秘密鍵を復旧して公開鍵と照合した後、対象ルートのプレビュー鍵だけを設定する。通知種類と購読は変更せず、DM通知の購読はWorker接続時にDMを選択して用意する。グループ会話、新しい会話と鍵変更の自動追従は今回の対象外。新しい会話には再設定が必要。
+The Worker retrieves the owner's PIN recovery configuration, public signing keys, and encrypted key changes for the 20 most recent one-to-one conversations. It never persists the preview setup access token or fetched results. The pairing login access token stays in memory for just 20 seconds. The user's Worker stores the refresh token for webhook authorization renewal in its Durable Object. After token exchange, verify the owner before fetching data. Bind the ciphertext to Tweetbox's existing `twitter-studio/x-chat-setup/v1` additional authenticated data (account owner, destination UUID, and request UUID).
 
-[Xの会話一覧](https://docs.x.com/x-api/chat/get-chat-conversations)、[公開鍵](https://docs.x.com/x-api/chat/get-user-public-keys)、[会話イベント](https://docs.x.com/x-api/chat/get-chat-conversation-events)、[設計ADR-0009](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0009-dm-preview-api-setup.md)。
+The device recovers the private key with the PIN and checks it against the public key. It then sets only the target route's preview key. Setup leaves notification types and subscriptions unchanged. To prepare DM subscriptions, select DMs when connecting to the Worker. Group conversations and automatic tracking of new conversations and key changes are out of scope. Repeat setup for new conversations.
 
-会話一覧は空ページを含め最大5ページまで送り、外部要求は本人照合を含め50回以内に制限する。取得できた最近の会話を最大20件準備する。設定APIからXの購読を作成・削除しないため、途中の失敗やPIN入力のキャンセルで新しい購読は残らない。
+See X's [conversation list](https://docs.x.com/x-api/chat/get-chat-conversations), [public keys](https://docs.x.com/x-api/chat/get-user-public-keys), and [conversation events](https://docs.x.com/x-api/chat/get-chat-conversation-events) documentation and [design ADR-0009](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0009-dm-preview-api-setup.md).
 
-会話の相手は、会話一覧の `participant_ids`（本人を含むかを問わない）か、会話IDの `<ユーザーID>-<ユーザーID>` から決める。会話IDが本人を含まない、グループ（`g` で始まる、または `type` が `direct` でない）、両者が食い違う、項目があるのに読めない、会話IDが文書の認める形（数字、`A-B`、`g` で始まる）のどれでもないといった会話は飛ばす。1ページは先頭の20行だけを使う。
+Read up to five pages of conversations, counting empty pages. Limit outbound requests to 50, including the identity check. Prepare up to 20 recent conversations from the results. The setup API never creates or deletes X subscriptions, so interruptions and PIN cancellation leave no new subscription behind.
 
-本人の鍵は、署名に使う4項目で1件ずつ確かめ、形の合わない記録は捨てる。復旧に使う鍵は `juicebox_config` を持つ最新の版を選ぶ。選んだ版より新しい記録を読めなければ、古い鍵で準備せず503を返す。読める新しい版に `juicebox_config` がないときは、止めずに数える（どの版にも付くかをXの文書は書いておらず、実際のアカウントで確かめた #413 のCLIも同じ選び方だったため）。相手の鍵は署名に使う4項目だけで確かめる。`errors` の付いた応答は、会話一覧と相手の公開鍵では `data` が空でないとき、会話イベントでは `data` か `meta.conversation_key_events` が空でないときだけ部分的な失敗として通し、段階とproblemの種類ごとに数える。本人の公開鍵では、引けなかった記録が新しい版かもしれないので止める。`errors` が配列でない応答は、形の失敗として止める。
+Determine the other participant from `participant_ids` in the conversation list, whether or not it includes the owner, or from a conversation ID of the form `<user-id>-<user-id>`. Skip conversations when the paired ID omits the owner, the conversation is a group (ID starts with `g` or `type` differs from `direct`), the two sources disagree, a present field is unreadable, or the conversation ID falls outside the documented forms (numeric, `A-B`, or starting with `g`). Use only the first 20 rows of each page.
 
-次の場合は、その会話を飛ばして読めた分で準備する。2ページ目以降の会話一覧を読めないとき、1つの会話でイベントや相手の公開鍵を読めないとき（200以外、本文の途中の切断や時間切れを含む）、40秒の締め切りや外部要求の上限に達したとき、署名鍵の合計がアプリの上限（100件）を超えるとき、材料がアプリの上限（131044バイト）を超えるとき。鍵変更のイベントは、アプリが受ける1件16384バイトまでのBase64だけを使う。鍵変更を1件も取れなければ503を返す（#71）。
+Validate each of the owner's key records using the four signing fields and discard malformed records. For recovery, select the latest version with `juicebox_config`. If a record newer than that version is unreadable, return 503 rather than preparing with a stale key. Count readable newer versions without `juicebox_config` and continue. X's documentation does not say whether every version contains it, and the CLI tested on a real account in #413 used the same selection rule. Validate peer keys using only the four signing fields.
 
-`/finish` の結果は、本人照合の後、応答が決まってから `{"event":"dm_preview_setup"}` のログに1行残す。材料を集める処理の外（Durable Objectの呼び出しや暗号化）の失敗は `unexpected` として残す。`outcome` は `prepared`（200）、`failed`（503）、`route_gone`（410）、`too_large`（413）。失敗は段階（`own_keys`、`no_recovery_key`、`conversations`、`conversation_events`、`peer_keys`、`no_key_changes`、`deadline`、`budget`、`unexpected`）と、締め切りや上限に達した段階（`during`）を出す。あわせて、HTTPの状態、Xのproblemの種類、例外の名前、形のずれた項目の名前と種類、飛ばした会話や記録の理由ごとの数（`skipped`）、部分的な失敗の数（`partial`）を出す。値、ユーザーID、会話ID、トークン、本文は出さない。
+Handle responses containing `errors` as partial failures for conversation lists and peer public keys only when `data` is nonempty. For conversation events, require nonempty `data` or `meta.conversation_key_events`. Count partial failures by stage and problem type. Stop on errors for the owner's public keys because a missing record could be a newer version. Treat a non-array `errors` field as a format failure and stop.
+
+Skip affected conversations and use the available results if any of the following occurs.
+
+- A conversation list page after the first is unreadable.
+- Events or peer public keys for a conversation cannot be read, including a non-200 response, mid-body disconnect, or timeout.
+- The 40-second deadline or outbound request limit is reached.
+- The signing key count exceeds the app's limit of 100.
+- The setup material exceeds the app's limit of 131,044 bytes.
+
+Use only Base64 key change events within the app's limit of 16,384 bytes per event. Return 503 if no key changes are available (#71).
+
+After identity verification and once the response is determined, write one `{"event":"dm_preview_setup"}` log entry for `/finish`. Classify failures outside material collection, such as calls to the Durable Object or encryption, as `unexpected`. Record the `outcome` as `prepared` (200), `failed` (503), `route_gone` (410), or `too_large` (413). For failures, record the stage (`own_keys`, `no_recovery_key`, `conversations`, `conversation_events`, `peer_keys`, `no_key_changes`, `deadline`, `budget`, or `unexpected`) and the stage active when a deadline or limit was reached (`during`). Include HTTP status, X problem type, exception name, names and types of malformed fields, counts by reason for skipped conversations or records (`skipped`), and partial failure counts (`partial`). Never log values, user IDs, conversation IDs, tokens, or message bodies.

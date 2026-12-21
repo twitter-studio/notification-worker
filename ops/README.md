@@ -1,32 +1,32 @@
-# 利用者Workerの監視を設定する
+# Monitor your Worker
 
-対象は `notification-worker` とその `X_EVENTS` Queue。運営の `notification-service` の監視とは別に設定する。Workerは5分ごとにQueue bindingの `metrics()` を呼び、管理APIトークンを持たずに滞留数・bytes・最古の年齢を記録する。Xの入口が無効でも監視は動く。
+Set up monitoring for `notification-worker` and its `X_EVENTS` queue independently of the operator's `notification-service` monitoring. Every five minutes, the Worker calls `metrics()` on the queue binding and records the backlog count, bytes, and age of the oldest message. It needs no management API token. Monitoring continues even when the X endpoint is disabled.
 
-## 配置と警報の有効化
+## Deploy and enable alerts
 
-1. コードをレビュー・検証し、対象Cloudflareアカウントへの配置承認を得る。`wrangler.jsonc` の `triggers` と `observability` も配置構成 (`wrangler.local.jsonc` など) へ反映する。ローカルの `wrangler.local.jsonc` は自動更新されない。
-2. 配置後、Cronの登録と10分以内の `x_worker_observation` / `stage: queue_state` を確認する。最初のheartbeatを確認する前に警報を有効化すると、監視未起動として警報が出る。
-3. `worker-monitor.json` を作業用ファイルへコピーする。`ACCOUNT_ID` を32桁の対象アカウントID、`WORKER_NAME` を自分のWorker名、`ALERT_EMAIL` を承認した受信先へ置き換える。SQL文字列に引用符などを含む値を入れず、クエリの対象が自分のWorkerだけであることを確認する。
-4. Cloudflareの Alerts → Monitors でSQLを検証する。APIを使う場合は対象アカウントに限定した Notifications Edit と Account Analytics Read の資格情報を使う。資格情報をWorkerへ保存しない。利用可能なデータセット・監視枠・料金を確認し、プラン変更や枠超過が必要なら止める。
-5. 検証結果と通知先を確認して `enabled` を有効にし、警報を登録する。テスト警報の受信も本人に確認する。テンプレートは安全のため無効で保存している。このリポジトリのテストやbuildでは警報の登録・送信をしない。
+1. Review and verify the code. Obtain deployment approval for the target Cloudflare account. Copy `triggers` and `observability` from `wrangler.jsonc` into the deployment configuration (e.g. `wrangler.local.jsonc`). Local `wrangler.local.jsonc` files do not update automatically.
+2. After deployment, verify the cron registration and look for `x_worker_observation` with `stage: queue_state` within 10 minutes. Enabling alerts before the first heartbeat triggers a missing-monitor alert.
+3. Make a working copy of `worker-monitor.json`. Replace `ACCOUNT_ID` with the 32-character account ID, `WORKER_NAME` with your Worker's name, and `ALERT_EMAIL` with the approved recipient. Avoid SQL string values containing quotation marks or similar characters. Check that the query covers only your Worker.
+4. Validate the SQL in Cloudflare under **Alerts → Monitors**. For API access, use credentials limited to Notifications Edit and Account Analytics Read for the target account. Keep these credentials off the Worker. Check dataset availability, monitor quotas, and costs. Stop if you would need to change plans or exceed the quota.
+5. Check the validation results and recipient, set `enabled` to true, and register the alert. Confirm receipt of a test alert with the intended recipient. The template ships disabled for safety. Tests and builds in this repository never register or send alerts.
 
-テンプレートは5分間隔で直近10分を調べ、次のいずれかで1を返す。閾値は1以上、通知間隔は1時間。
+The template evaluates the preceding 10 minutes every five minutes. It returns 1 if any condition below is true. The alert threshold is 1 or higher, with a one-hour notification interval.
 
-| 条件                                                          | 記録                                             |
-| ------------------------------------------------------------- | ------------------------------------------------ |
-| heartbeatが10分間ない                                         | `heartbeat_count` の合計が0、または対象ログが0件 |
-| 滞留が15分以上、または滞留があるのに年齢不明                  | `queue_state` の `attention_count: 1`            |
-| metrics取得失敗・10秒の時間切れ                               | `metrics_unavailable`                            |
-| 中継結果がaccepted/duplicate以外                              | `delivery` の `attention_count: 1`               |
-| Queue保存失敗、再送上限・期限切れ・無効化・宛先変更による破棄 | `enqueue_failed` / `discarded`                   |
+| Condition                                                                                           | Signal                                                         |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| No heartbeat for 10 minutes                                                                         | Sum of `heartbeat_count` is zero or there are no matching logs |
+| Backlog aged at least 15 minutes, or backlog with unknown age                                       | `attention_count: 1` in `queue_state`                          |
+| Metrics retrieval failure or 10-second timeout                                                      | `metrics_unavailable`                                          |
+| Relay outcome other than accepted or duplicate                                                      | `attention_count: 1` in `delivery`                             |
+| Queue write failure or discard due to retry limit, expiry, disabled endpoint, or destination change | `enqueue_failed` / `discarded`                                 |
 
-件数またはbytesが正なら滞留ありと判定する。15分は初期の運用閾値で、配送時間の保証ではない。Cloudflareのmetricsは概数であり、Cron・ログ取り込み・警報評価にも遅延がある。意図した停止に伴う破棄も警報対象なので、停止期間は対象の警報をミュートする。X購読が存在するか、APNsが実機へ表示されたかは、この監視だけでは分からない。
+A positive message count or byte count indicates a backlog. The initial operational threshold of 15 minutes does not guarantee delivery time. Cloudflare metrics are approximate. Cron, log ingestion, and alert evaluation can all lag. Mute the relevant alerts during a planned shutdown because intentional discards also trigger alerts. This monitor alone cannot confirm X subscription status or whether APNs displayed a notification on the device.
 
-## 種類別の件数を調べる
+## Inspect counts by notification type
 
-ログは固定のstage・結果名・理由名と数値だけを持つ。投稿ID、X利用者ID、本文、event ID、relay binding、資格情報、応答本文は記録しない。URLのクエリを伏せ、invocation logsとtracesを無効にする設定も配置に含める。プラットフォームが持つメタデータ全体の匿名性を保証するものではない。
+Logs contain only predefined stage, outcome, and reason names and numeric values. They exclude post IDs, X user IDs, text, event IDs, relay bindings, credentials, and response bodies. Deploy settings that redact URL query strings and disable invocation logs and traces. This cannot guarantee anonymity for all platform metadata.
 
-SQL APIで、自分のアカウントとWorkerに限定して集計する。時刻範囲は検証の開始・終了に合わせる。
+Limit SQL API queries to your account and Worker. Adjust the time window to match the start and end of verification.
 
 ```sql
 SELECT attributes['stage'] AS stage,
@@ -44,28 +44,28 @@ GROUP BY attributes['stage'], attributes['outcome']
 LIMIT 30
 ```
 
-受信保存は `enqueued`、中継結果は `delivery` と分けて読む。種類のカウントは各stageの処理回数で、受信の再送やQueue再試行でも増える。stageを合算して通知数と扱わない。SQL APIはadaptive samplingの重みをCOUNT/SUMへ適用するため、これも厳密な配送台帳ではない。再送上限の破棄は `discarded` の理由を集計する。中継が資格情報を断り (401) 再試行せずに捨てたjobは `discarded` に出ないので、`delivery` の `unauthorized` で数える。
+Read `enqueued` for incoming events stored and `delivery` for relay outcomes. Counts by type reflect processing attempts at each stage, including incoming redeliveries and queue retries. Never sum stages to count notifications. The SQL API applies adaptive sampling weights to COUNT/SUM, so the results cannot serve as an exact delivery ledger. Group `discarded` events by reason to count jobs that reached the retry limit. Jobs dropped without retry because the relay rejected the credential (401) do not appear in `discarded`. Count `unauthorized` in `delivery` instead.
 
-同じ本人・同じ投稿のmention/replyは同じ通知IDを使い、先に中継が受け付けた後はduplicateで止める。種類別の受信・処理回数は引き続き数えるため、両種類の受信があっても通知は1件になる。到着順が逆の場合と同一種類の再送を合成テストで確認する。最小限の集計には投稿の相関情報を残さないため、同じ投稿の重なりをログだけで証明できない。
+A mention and a reply for the same account and post share one notification ID. After the relay accepts the first, it treats the other as a duplicate. Each type still counts toward receipt and processing totals, so both can appear for a single notification. Synthetic tests cover the reverse arrival order and redelivery of the same type. These minimal aggregates retain no post correlation data, so logs alone cannot prove that two events concern the same post.
 
-元の実機試験の未特定の1件は、[QA-002 #11](https://github.com/twitter-studio/notification-worker/issues/11) で追跡する。今回の集計を過去の通知へ遡って適用することはできず、重複・いいね等とは断定しない。新しい実X試験は、API・配信イベント数・費用・購読期限・解除・本人の投稿とタップを別途承認してから行う。
+[QA-002 #11](https://github.com/twitter-studio/notification-worker/issues/11) tracks one unidentified notification in the original device test. These aggregates cannot be applied retroactively. Avoid attributing that notification to a duplicate, like, or other cause without evidence. Before another live X test, obtain separate approval covering API calls, event volume, cost, subscription expiry and removal, and the account owner's posts and taps.
 
-## 検証記録
+## Verification record
 
-実装時の警報SQLは、対象アカウント・Workerに限定した実SQL APIでHTTP 200、value=1（新しいheartbeatなし）を確認した。承認後の配置・Cron起動・正常判定・警報有効化・テスト送信は [実環境の検証記録](../docs/verification/2026-11-05-user-worker-monitoring.md) を参照。メール受信や実障害時の警報は個別に確認する。運営側の既存監視の成功を、利用者側の監視成功として扱わない。
+During implementation, the alert SQL returned HTTP 200 and value=1 (no new heartbeat) against the live SQL API scoped to the account and Worker. See the [live verification record](../docs/verification/2026-11-05-user-worker-monitoring.md) for approved deployment, cron startup, healthy evaluation, alert activation, and test transmission. Verify email receipt and alerting during real incidents separately. Successful monitoring on the operator's side says nothing about the user's Worker.
 
-## 停止と復帰を確認する
+## Verify shutdown and recovery
 
-試験を終了したら、X/mockの無効設定を配置し、稼働版・管理APIの設定・公開入口を確認する。`/health` は200、`/webhooks/x` と `/webhooks/mock` は404、Queueの件数とbytesは0を確認する。Cronと警報の保持も確かめる。
+After testing, deploy the configuration with X and mock events disabled. Check the active version, management API settings, and public endpoints. Verify that `/health` returns 200, `/webhooks/x` and `/webhooks/mock` both return 404, and queue message and byte counts are zero. Confirm the cron schedule and alerts remain in place.
 
-QA-002では、無効版へrollbackした後も管理APIのsettingsに有効設定が残る一方、公開入口は404だった。原因は未確定。無効構成を明示して再配置し、管理APIの設定と実際の入口を揃えて終了した。rollback成功だけを停止の証明にしない。詳細は [検証記録](../docs/verification/2026-11-05-qa002.md) を参照。
+During QA-002, rolling back to a disabled version left the management API settings enabled even though the public endpoint returned 404. The cause is unknown. We explicitly redeployed the disabled configuration and confirmed that the settings and live endpoint agreed before ending the test. A successful rollback alone is insufficient evidence of shutdown. See the [verification record](../docs/verification/2026-11-05-qa002.md).
 
-## 公式資料（2026-11-04確認）
+## Official references reviewed on 2026-11-04
 
-- [Queueのmetricsと概数の制約](https://developers.cloudflare.com/queues/observability/metrics/)
-- [Queue bindingのJavaScript API](https://developers.cloudflare.com/queues/configuration/javascript-apis/)
-- [Cloudflare MonitorsのSQLとsampling](https://developers.cloudflare.com/notifications/monitors/)
+- [Queue metrics and approximation limits](https://developers.cloudflare.com/queues/observability/metrics/)
+- [Queue binding JavaScript API](https://developers.cloudflare.com/queues/configuration/javascript-apis/)
+- [Cloudflare Monitors SQL and sampling](https://developers.cloudflare.com/notifications/monitors/)
 
-旧 `x1_` からの切り替えは、購読解除と不在確認・X入口無効・Queue件数とbytesが0の状態で行う。旧jobの読み替えはしない。既存履歴を引き継ぐ移行ではないため、過去イベントをreplayしない。詳細は [ADR-0004](../docs/adr/0004-post-notification-dedup.md) と [QA-002の実接続記録](../docs/verification/2026-11-05-qa002.md) を参照。
+Before switching from `x1_`, remove subscriptions, confirm their absence, disable the X endpoint, and verify zero messages and bytes in the queue. Do not reinterpret old jobs or replay past events. This change carries no history forward. See [ADR-0004](../docs/adr/0004-post-notification-dedup.md) and the [QA-002 live connection record](../docs/verification/2026-11-05-qa002.md).
 
-配置は [アプリからの接続手順](production-setup.md)、鍵の更新・停止・削除は [セットアップ手順](setup.md) を参照する。
+For deployment, see [Connect Tweetbox to your Worker](production-setup.md). For key rotation, shutdown, and deletion, see the [setup guide](setup.md).

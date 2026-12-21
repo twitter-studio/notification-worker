@@ -7,8 +7,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("利用者Workerの個人情報を含まない監視", () => {
-  it("実Queue bindingから空Queueのheartbeatを取得する", async () => {
+describe("Worker monitoring without personal data", () => {
+  it("reads an empty queue heartbeat from the real Queue binding", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     await recordQueueState(testEnv().X_EVENTS);
     expect(info).toHaveBeenCalledWith(
@@ -21,7 +21,7 @@ describe("利用者Workerの個人情報を含まない監視", () => {
     );
   });
   it.each([BACKLOG_ALERT_SECONDS - 1, BACKLOG_ALERT_SECONDS, BACKLOG_ALERT_SECONDS + 1])(
-    "滞留の閾値%d秒を判定する",
+    "checks the backlog threshold at %d seconds",
     async (age) => {
       const info = vi.spyOn(console, "info").mockImplementation(() => {});
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -46,7 +46,7 @@ describe("利用者Workerの個人情報を含まない監視", () => {
     },
   );
   it.each([undefined, new Date(0), new Date(Date.now() + 60_000)])(
-    "滞留があり年齢不明なら正常にしない",
+    "does not report a healthy queue when backlog age is unknown",
     async (oldestMessageTimestamp) => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       await recordQueueState({
@@ -62,7 +62,7 @@ describe("利用者Workerの個人情報を含まない監視", () => {
     },
   );
   it.each([undefined, new Date(Date.now() - BACKLOG_ALERT_SECONDS * 1000)])(
-    "概数の件数が0でもbytesが残る滞留を検知する",
+    "detects queued bytes even when the estimated message count is zero",
     async (oldestMessageTimestamp) => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       await recordQueueState({
@@ -83,7 +83,7 @@ describe("利用者Workerの個人情報を含まない監視", () => {
       );
     },
   );
-  it("取得例外や不正な数値は入力値を出さず監視失敗にする", async () => {
+  it("reports exceptions and invalid metrics as monitoring failures without logging input values", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await recordQueueState({
       metrics: async () => {
@@ -104,7 +104,7 @@ describe("利用者Workerの個人情報を含まない監視", () => {
       );
     expect(JSON.stringify(error.mock.calls)).not.toContain("private-canary");
   });
-  it("10秒で終わらない取得も監視失敗として終了する", async () => {
+  it("reports a monitoring failure if reading metrics takes more than ten seconds", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const pending = recordQueueState({ metrics: () => new Promise(() => {}) });
@@ -123,7 +123,7 @@ describe("利用者Workerの個人情報を含まない監視", () => {
     "rejected",
     "retry_later",
     "configuration_or_transport_error",
-  ] as const)("中継結果%sの警報と種類を数える", (outcome) => {
+  ] as const)("counts alerts and categories for relay outcome %s", (outcome) => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     recordObservation({ kind: "delivery", type: "reply", outcome });

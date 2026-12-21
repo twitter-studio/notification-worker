@@ -1,44 +1,44 @@
-# USER-003: 初回セットアップCLIの実接続と停止
+# USER-003 — Initial setup CLI live connection and shutdown
 
-対象: [USER-003 #20](https://github.com/twitter-studio/notification-worker/issues/20)。実装は [PR #19](https://github.com/twitter-studio/notification-worker/pull/19)、実行したソースは `3af479797dc627e306cc198217bc94b63c36aa0f`。2026-11-05、所有者の範囲承認後に既存sandboxで実施した。
+[USER-003 #20](https://github.com/twitter-studio/notification-worker/issues/20) covers implementation [PR #19](https://github.com/twitter-studio/notification-worker/pull/19). We ran revision `3af479797dc627e306cc198217bc94b63c36aa0f` in the existing sandbox on 2026-11-05 after owner approval of the scope.
 
-## 承認と前提
+## Approval and prerequisites
 
-既存のTweetbot Studio・認可した本人・利用者Worker・Queue・Webhookに限定した。新しいリソース・秘密の発行・権限・プラン変更、追加購入、自動チャージ、投稿、合成イベント送信は行っていない。本人tokenは同じ `tweet.read users.read` で取り直し、Macの今回用0700ディレクトリへ0600で保存した。従来のtokenファイルを上書きしていない。
+The test used only the existing Tweetbot Studio app, authorized account owner, user Worker, queue, and webhook. It involved no new resources, secret issuance, permission or plan changes, additional purchases, automatic top-ups, posts, or synthetic events. We obtained a new user token under the same `tweet.read users.read` scopes and stored it in a mode 0600 file in a dedicated mode 0700 directory on the Mac. The previous token file remained intact.
 
-料金ページは再読み込み後も空白だったため、所有者が別画面で残高9.97USD・請求サイクル上限1USD・自動チャージOFFを確認した。CLIも購読前に残高1USD以上を確認した。この記録は料金設定と接続試験の確認であり、実際の請求額を確定するものではない。
+The pricing page stayed blank after reload. The owner used another screen to confirm a USD 9.97 balance, a USD 1 billing cycle spending limit, and automatic top-up off. Before subscribing, the CLI independently verified that at least USD 1 remained. This record confirms the billing settings and connection test only. Actual charges remain unconfirmed.
 
-今回に限るCLI配置の例外は、既存Workerの一時有効化と無効への復帰を含む。配置前に対象アカウント、Worker、ソースHEAD、作業ツリー、送り先、本人、Queue、Cron、公開fetch、preview無効と既存構成の一致を確認した。実行用の補助スクリプトは独立コード・セキュリティレビューを受けた。復帰前の記録保存失敗で無効化を省略しないよう修正し、再レビューで指摘なしを確認してから実行した。
+The one-time CLI deployment exception covered temporary activation of the existing Worker and restoration to its disabled state. Before deployment we checked the target account, Worker, source HEAD, working tree, destination, account owner, queue, cron schedule, public fetch, and disabled previews against the existing configuration. The helper script received independent code and security reviews. We fixed a path that could skip deactivation after a failed record write before restoration. We ran the script after a clean follow-up review.
 
-## 実行結果
+## Results
 
-開始は10:38（日本時間）。作成した購読の期限は11:08だったが、作成確認後に早期終了し、不在確認まで完了した。
+The test began at 10:38 JST. We set subscription expiry to 11:08 but stopped early after confirming creation and verified that both subscriptions were gone.
 
-| 確認          | 結果                                                                 |
-| ------------- | -------------------------------------------------------------------- |
-| plan          | 通信0、実操作なし                                                    |
-| OAuth         | token交換1要求、最小scope、Client IDを含む保存成功                   |
-| 本人確認      | IDとユーザー名が設定と一致                                           |
-| 既存Webhook   | ID・URL・CRC有効状態が設定と一致                                     |
-| 購読作成前    | 対象本人の購読なし、ページ続きなし                                   |
-| 購読作成      | mention/reply各1つ、今回のtag・本人・Webhook・30分期限を照合         |
-| 早期終了      | CLIのreadyを受けてSIGINT。2購読を削除し、一覧で不在確認              |
-| CLI台帳       | finished / cleaned、削除済み2、累積12要求                            |
-| 実X APIの合計 | OAuth交換1 + CLI12 = 13要求（承認上限21以内）                        |
-| Worker復帰    | X/mockの設定false、health200、XのGET/POST・mockのPOSTとも404         |
-| Queue         | 件数0・bytes0                                                        |
-| 保持設定      | 5分Cron、既存3secretの名前、既存の対象警報1本のenabledを確認         |
-| 監視集計      | 試験前15分を含む期間でheartbeat3、attention0。新規enqueuedの記録なし |
+| Check                  | Result                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------ |
+| plan                   | Zero network requests or live operations                                                                     |
+| OAuth                  | One token exchange, minimal scopes, saved successfully with client ID                                        |
+| Identity               | ID and username matched the configuration                                                                    |
+| Existing webhook       | ID, URL, and valid CRC state matched the configuration                                                       |
+| Before subscription    | No subscription for the target owner and no further pages                                                    |
+| Creation               | One mention and one reply subscription, checked against this run's tag, owner, webhook, and 30-minute expiry |
+| Early stop             | Sent SIGINT after CLI ready, deleted both subscriptions, confirmed absence in the list                       |
+| CLI ledger             | finished / cleaned, two deletions, 12 requests in total                                                      |
+| Live X API total       | One OAuth exchange + 12 CLI requests = 13, within the approved maximum of 21                                 |
+| Worker restoration     | X/mock settings false, health 200, X GET/POST and mock POST all 404                                          |
+| Queue                  | Zero messages and bytes                                                                                      |
+| Retained configuration | Five-minute cron job, names of three existing secrets, and one existing enabled alert verified               |
+| Monitoring aggregates  | Three heartbeats, zero attention, no new enqueued records in a window including 15 minutes before testing    |
 
-有効化・無効化の配置は各1回。直接のCloudflare管理API確認は13要求（全て200）、公開入口確認は5要求（healthと両パスのGET、X/mockのPOST）。Wrangler内部の配置用管理要求はこの13要求の台帳には含めていない。2時間以内に完了した。無効復帰後の稼働版は `678c32b3-edce-4391-ab5e-621f4bb3c50b`（100%）。
+We deployed once to enable and once to disable. Direct Cloudflare management API checks totaled 13 requests (all 200). Public endpoint checks totaled five requests (GET for health and both paths, POST for X and mock). The 13-request ledger excludes internal Wrangler management requests during deployment. The test finished within two hours. After restoration, disabled version `678c32b3-edce-4391-ab5e-621f4bb3c50b` received 100% of traffic.
 
-実XのGET/POST/DELETEと、期限付き購読を作成してSIGINTで解除する経路を確認した。復帰はrollbackだけに頼らず無効構成を明示して配置し、管理設定と公開入口を照合した。既存の監視・Queue・Webhook・秘密は保持している。
+We verified live X GET, POST, and DELETE operations and the flow from creating time-limited subscriptions to removing them on SIGINT. We explicitly deployed the disabled configuration instead of relying on rollback alone and compared management settings with public endpoint behavior. Existing monitoring, queue, webhook, and secrets remain intact.
 
-## 実施していないこと
+## Outside the test
 
-- CRCが無効な場合のPUTによる再検証。今回は既存登録が有効だった。
-- 新規投稿による配信とAPNs受理・OS表示・通知タップ。この試験で手動投稿やAPNs送信操作は行っていない。
-- 30分経過による自然終了、強制終了・電源断、実API障害、実接続でのrecover。これらの回復ロジックは合成テストの結果と区別する。
-- 別利用者の初回Cloudflare配置、GitHub Environmentの配置workflow、無期限の購読、production APNs/App Attest、通常負荷の費用確定。
+- PUT reverification after invalid CRC. The existing registration was valid.
+- Delivery from new posts, APNs acceptance, OS display, or notification taps. No one posted manually or triggered APNs sends during this test.
+- Natural termination after 30 minutes, forced termination or power loss, live API failures, or live recovery with recover. Synthetic recovery tests provide separate evidence.
+- Another user's first Cloudflare deployment, the GitHub Environment deployment workflow, indefinite subscriptions, production APNs/App Attest, and confirmed costs under normal load.
 
-秘密・本人ID・Webhook ID・購読ID・tag・API応答本文はこの記録に含めない。個別の台帳と資格情報はMacの保護領域に保持する。[セットアップ手順](../../ops/setup.md) と [ADR-0005](../adr/0005-bounded-user-setup.md) を参照。
+This record omits secrets, user IDs, webhook IDs, subscription IDs, tags, and API response bodies. Individual ledgers and credentials remain in protected storage on the Mac. See the [setup guide](../../ops/setup.md) and [ADR-0005](../adr/0005-bounded-user-setup.md).

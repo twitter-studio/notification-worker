@@ -27,8 +27,8 @@ function request(path: string, ip = "2001:db8:93:1::1", method = "POST") {
   });
 }
 
-describe("接続用APIの認証前の回数制限", () => {
-  test("拒否したchallengeはDurable Objectの処理に到達しない", async () => {
+describe("pre-authentication rate limits on the pairing API", () => {
+  test("blocks a rejected challenge before the Durable Object runs", async () => {
     const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
     const namespace = env.PAIRING_ROUTES;
     expect(namespace).toBeDefined();
@@ -63,7 +63,7 @@ describe("接続用APIの認証前の回数制限", () => {
     "/v1/pairing/revoke",
     "/v1/pairing/dm-preview/start",
     "/v1/pairing/dm-preview/status",
-  ])("%sも同じ制限で止まる", async (path) => {
+  ])("applies the same limit to %s", async (path) => {
     const response = await handle(
       request(path),
       testEnv({
@@ -75,7 +75,7 @@ describe("接続用APIの認証前の回数制限", () => {
     expect(response.status).toBe(429);
   });
 
-  test("実際のbindingで繰り返した不正なchallengeを止め、別の接続元は通す", async () => {
+  test("the real binding blocks repeated invalid challenges without blocking other sources", async () => {
     const env = testEnv({
       PAIRING_ADMIN_TOKEN: admin,
       CONNECT_LIMITER: workerEnv.PAIRING_TEST_LIMITER,
@@ -99,7 +99,7 @@ describe("接続用APIの認証前の回数制限", () => {
     ).toBe(401);
   });
 
-  test("制限が未設定なら503で止まり、GETの版確認も制限する", async () => {
+  test("returns 503 if the limiter is missing and also limits GET version checks", async () => {
     const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
     Reflect.deleteProperty(env, "CONNECT_LIMITER");
     expect((await handle(request("/v1/pairing/challenge"), env, fakeRelay().deps)).status).toBe(

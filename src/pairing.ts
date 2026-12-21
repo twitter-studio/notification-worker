@@ -26,7 +26,8 @@ const Challenge = Account.extend({
   management_hash: Hex,
 });
 const Route = z.strictObject({ route_id: RelayRouteID });
-// 読むための API を別に作らず、変える項目のない要求を読み取りにする。アプリは同じ呼び出しで、今の値を読んでから変えられる。
+// Treat a request with no changes as a read so the app can fetch and update settings via one
+// endpoint.
 const Settings = Route.extend({
   event_types: NotificationTypes.optional(),
   dm_preview_key: DmPreviewKey.nullable().optional(),
@@ -58,13 +59,15 @@ async function hash(value: string) {
 }
 
 /**
- * 外す要求の中で、購読の片付けにかける時間。X が遅くても、アプリの要求を待たせない。残りは定期の処理が片付ける。
+ * Bound cleanup time during disconnection so the app need not wait for a slow X response. Scheduled
+ * cleanup handles the rest.
  */
 const releaseInRequest = 20_000;
 
 /**
- * アカウントの接続コード (10 分、使い切り) を出す。管理用トークンの経路と、X でログインした経路 (`/connect`) の両方から使う。
- * 同じアカウントに新しく出すと、前のコードは使えなくなる。X でログインして出したコードは、同じアプリが出し直したときだけ使えなくなる。
+ * Issue a single-use account pairing code valid for ten minutes via an admin token or X login
+ * (/connect). Reissuing a code for an account invalidates the previous one. For X login, only
+ * reissuing from the same app invalidates the prior code.
  */
 export async function issuePairingCode(
   store: NonNullable<ReturnType<typeof pairingStore>>,
@@ -108,13 +111,15 @@ export async function handlePairing(
   const store = pairingStore(env);
   if (!store) return response(404);
   if (path === "/v1/pairing" && request.method === "GET") {
-    // `/setup` で用意した Webhook の ID を読めなければ、使えないものとして答える (版の確かめまで失敗させない)。
+    // If reading the saved webhook ID fails, report X login as unavailable so version checks can
+    // still succeed.
     const login = (await connectConfig(env, store).catch(() => undefined)) !== undefined;
     return response(200, {
       version: 4,
       dm_preview_setup: login,
       tweetbox_login: login,
-      // 接続のログインの許可で、続けて DM 通知の本文を設定できる (`/connect` の `dm_preview`)。
+      // The connection login grant can authorize DM preview setup immediately after pairing
+      // (/connect dm_preview).
       dm_preview_login: login,
     });
   }
@@ -224,7 +229,8 @@ export async function handlePairing(
   if (!parsed.success) return response(422);
   if (path === "/v1/pairing/disconnect") {
     const released = await store.disconnect(parsed.data.route_id, managementHash);
-    // 購読を消せなくても、外すことは止めない (消せなかった ID は記録に残り、定期の処理でやり直す)。
+    // Complete disconnection even if deleting subscriptions fails. Retain the IDs for scheduled
+    // cleanup.
     if (released !== undefined)
       await releaseWorkerSubscriptions(env, store, released, deps, releaseInRequest).catch(
         () => undefined,
@@ -235,7 +241,7 @@ export async function handlePairing(
   const result = await store.reserveTest(parsed.data.route_id, managementHash);
   if (result.kind !== "ready") return response(result.kind === "limited" ? 429 : 404);
   const { route } = result;
-  // 既存の中継 API の汎用通知文を使う。X のイベントや投稿へのリンクは作らない。
+  // Use the relay's generic notification text without fabricating an X event or a post link.
   const outcome = await sendToRelay(
     { endpoint: relayEndpoint(env.RELAY_URL), token: route.token },
     {

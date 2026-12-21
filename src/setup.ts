@@ -20,11 +20,17 @@ import { readJSON } from "./x-subscriptions";
 type Store = NonNullable<ReturnType<typeof pairingStore>>;
 
 const loginLifetime = 10 * 60_000;
-/** ログインを始めたブラウザに置く Cookie。X から戻ったとき (外のサイトからの移動) にも付くよう Lax にする。 */
+/**
+ * The browser that started login must send this cookie on the cross-site redirect from X, so use
+ * Lax.
+ */
 const browserCookie = "__Host-tweetbox-setup";
-/** `/setup` を開いたブラウザに置く Cookie。ログインのボタンのフォームの値と照らし合わせる。 */
+/** Match the cookie set when opening /setup against the login form's confirmation value. */
 const confirmCookie = "__Host-tweetbox-setup-confirm";
-/** 本人の ID を読むだけの scope (`GET /2/users/me`)。購読は作らないので、ほかは求めない。 */
+/**
+ * Request only the scopes needed to identify the user (`GET /2/users/me`). Setup creates no
+ * subscriptions.
+ */
 const scopes = ["tweet.read", "users.read"];
 const api = "https://api.x.com";
 
@@ -39,18 +45,16 @@ const Validated = z.object({ data: z.object({ valid: z.boolean() }) });
 
 const headers = {
   "Cache-Control": "no-store",
-  // no-referrer にすると、フォームの POST の Origin が "null" になる。same-origin なら、X へ移るときには Referer を送らない。
+  // no-referrer would give the form POST a "null" Origin. same-origin still suppresses the Referer
+  // when redirecting to X.
   "Referrer-Policy": "same-origin",
   "Content-Type": "text/html; charset=utf-8",
-  // 外のページの枠の中に出して、押させない。form-action は付けない: 送った後の 303 (x.com へ移る) まで止めるブラウザがある。
+  // Block framing to prevent clickjacking. Some browsers would also apply form-action to the 303
+  // redirect to x.com.
   "Content-Security-Policy":
     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
   "X-Frame-Options": "DENY",
 } as const;
-
-function japanese(request: Request): boolean {
-  return /^ja\b/i.test(request.headers.get("Accept-Language") ?? "");
-}
 
 function page(
   request: Request,
@@ -60,7 +64,7 @@ function page(
   cookies: string[] = [],
 ): Response {
   const host = new URL(request.url).host;
-  const response = new Response(setupPage(message, { ...details, host }, japanese(request)), {
+  const response = new Response(setupPage(message, { ...details, host }), {
     status,
     headers,
   });
@@ -78,15 +82,16 @@ function plain(status: number, message: string): Response {
 const clearBrowser = `${browserCookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
 
 /**
- * `/setup`。持ち主が X でログインすると、この Worker の Webhook を持ち主の X アプリに登録し、X に確かめさせて、状態を出す
- * (ADR-0008 の段 4)。ログインできるのは、許可した X アカウント (`ALLOWED_X_USER_IDS`) だけ。
+ * At /setup, the owner logs in with X to register this Worker's webhook on their X app, have X
+ * verify it, and see its status (ADR-0008, step 4). Restrict setup to ALLOWED_X_USER_IDS.
  */
 export async function handleSetup(request: Request, env: Env): Promise<Response> {
   const config = setupConfig(env);
   const store = pairingStore(env);
   if (!config || !store) return plain(404, "Not Found");
   if (request.method === "GET") {
-    // ログインはまだ始めない (書き込まない)。ボタンのフォームの値と照らし合わせる値だけを置く。
+    // Defer login and storage writes until the user submits the form. Set only its confirmation
+    // cookie.
     const nonce = random();
     return page(request, 200, "start", { confirm: nonce }, [
       `${confirmCookie}=${nonce}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${loginLifetime / 1000}`,
@@ -96,7 +101,10 @@ export async function handleSetup(request: Request, env: Env): Promise<Response>
   return start(request, config, store);
 }
 
-/** `POST /setup`。ログインを始めて X へ送る。外のサイトから送らせたものは、確かめの値と Strict の Cookie で断る。 */
+/**
+ * POST /setup starts login at X. The confirmation value and Strict cookie block cross-site
+ * submissions.
+ */
 async function start(request: Request, config: SetupConfig, store: Store): Promise<Response> {
   const url = new URL(request.url);
   const forbidden = () => page(request, 403, "restart");
@@ -109,7 +117,7 @@ async function start(request: Request, config: SetupConfig, store: Store): Promi
   const confirm = new URLSearchParams(new TextDecoder().decode(body)).getAll("confirm");
   const nonce = cookieValue(request, confirmCookie);
   if (nonce === undefined || confirm.length !== 1 || confirm[0] !== nonce) return forbidden();
-  // 認証のない入口なので、接続元ごとに回数を絞る。上限を超えたら、ログインを始めない (書き込まない)。
+  // Rate-limit this unauthenticated endpoint by source before starting login or writing to storage.
   const source = sourceKey(request.headers.get("CF-Connecting-IP") ?? "unknown");
   if (!(await config.limiter.limit({ key: `setup:${source}` })).success)
     return page(request, 429, "rate_limited");
@@ -154,9 +162,9 @@ async function start(request: Request, config: SetupConfig, store: Store): Promi
 }
 
 /**
- * `GET /oauth/callback`。X の戻り先は 1 つに揃える (X アプリに登録する Callback URL を増やさない)。
- * state が `/setup` のログインのものなら設定を終え、ほかは接続のログインとして扱う。`/setup` のログインは、Cookie が
- * なくても引いて使い切る (別のブラウザに戻った認可コードで、後から終えられないようにする)。
+ * Share GET /oauth/callback to register only one callback URL with the X app. Complete setup if the
+ * state belongs to /setup, otherwise handle a connection login. Consume setup logins even without a
+ * cookie so an authorization code returned to a different browser cannot complete setup later.
  */
 export async function handleCallback(
   request: Request,
@@ -171,7 +179,7 @@ export async function handleCallback(
     if (login) {
       const browser = cookieValue(request, browserCookie);
       if (browser === undefined || (await hex(browser)) !== login.browserHash)
-        // ほかの人が始めたログインの戻り先を開かされた。開いた人の進めているログインの Cookie は消さない。
+        // A callback for another person's login must leave this browser's own login cookie intact.
         return page(request, 400, "restart");
       const configured = env.X_WEBHOOK_ID ?? "";
       return finish(request, config, store, login, expired === true, configured, deps).catch(() =>
@@ -188,7 +196,7 @@ async function finish(
   store: Store,
   login: SetupLogin,
   expired: boolean,
-  /** `X_WEBHOOK_ID` の値。置いていれば、接続ではこちらを使う (`connectConfig`)。 */
+  /** An explicit X_WEBHOOK_ID takes precedence for connections (see connectConfig). */
   configured: string,
   deps: RelayDeps,
 ): Promise<Response> {
@@ -210,7 +218,8 @@ async function finish(
   const prepared = await prepareWebhook(webhookURL, config.bearer, deps);
   if (prepared.kind === "unavailable") return done(503, "unavailable");
   if (prepared.kind === "failed")
-    // ほかの Webhook の URL は、消すものを選んでもらうとき (上限、同じ URL のものがあると言われた) にだけ出す。
+    // Show other webhook URLs only when the user needs to pick one to delete (limit reached or
+    // duplicate URL).
     return done(
       502,
       prepared.reason,
@@ -218,8 +227,9 @@ async function finish(
         ? { others: prepared.others }
         : {},
     );
-  // X が確かめた Webhook の ID だけを使う。確かめられない Webhook に購読を付けても、イベントは届かず課金だけが進む。
-  // 前に保存した同じ ID も、確かめられなければ外す (接続を止め、確かめ直すまで購読を作らせない)。
+  // A subscription on an unverified webhook could incur charges without delivering events. Store
+  // only verified webhook IDs. If verification fails for an already saved ID, clear it to block
+  // connections until verification succeeds.
   if (prepared.valid) await store.saveWebhookID(prepared.id);
   else await store.forgetWebhookID(prepared.id);
   const relation =
@@ -275,14 +285,14 @@ async function call(
     .catch(() => undefined);
 }
 
-/** 答えの本文を、X のエラーの名前を探すためだけに文字にする。本文はページにもログにも出さない。 */
+/** Read the response only to identify X error names. Never display or log the body. */
 async function errorText(response: Response): Promise<string> {
   const text = JSON.stringify((await readJSON(response)) ?? null);
   await discardBody(response);
   return text;
 }
 
-/** X が URL を整えて保存しても見つけられるよう、URL の形を揃えてから比べる。 */
+/** Normalize URLs before comparison in case X stored a normalized version. */
 function sameURL(a: string, b: string): boolean {
   try {
     return new URL(a).href === new URL(b).href;
@@ -292,8 +302,9 @@ function sameURL(a: string, b: string): boolean {
 }
 
 /**
- * この Worker の URL の Webhook を、App-only の Bearer で探し、なければ登録する。あれば、X に確かめ (CRC) を呼び直させる。
- * X の文書は、失敗の答えの状態コードと本文の形を決めていない。名前 (`WebhookLimitExceeded` など) が本文にあるかだけを見る。
+ * Use the app-only bearer token to find this Worker's webhook. Register it if absent, otherwise
+ * request another CRC check. X documents neither error statuses nor body formats, so check only for
+ * error names such as `WebhookLimitExceeded`.
  */
 async function prepareWebhook(url: string, bearer: string, deps: RelayDeps): Promise<Prepared> {
   const listed = await call(deps, "GET", "/2/webhooks?webhook_config.fields=id,url,valid", bearer);
@@ -311,8 +322,8 @@ async function prepareWebhook(url: string, bearer: string, deps: RelayDeps): Pro
       if (!result.success) return { kind: "unavailable" };
       return { kind: "ready", id: found.id, valid: result.data.data.valid, created: false };
     }
-    // 確かめに失敗したと分かるときだけ、確かめられないと出す。ほかの失敗 (429、5xx、一覧の後に消された) では、
-    // 確かめの結果が分からないので、やり直してもらう (次は一覧から探し直す)。
+    // Report verification failure only when confirmed. For 429, 5xx, or deletion after listing, the
+    // outcome is unknown. Ask the user to retry from a fresh list.
     if ((await errorText(checked)).includes("CrcValidationFailed"))
       return { kind: "ready", id: found.id, valid: false, created: false };
     return { kind: "unavailable" };
@@ -322,7 +333,7 @@ async function prepareWebhook(url: string, bearer: string, deps: RelayDeps): Pro
   if (created.status === 200 || created.status === 201) {
     const result = Created.safeParse(await readJSON(created));
     await discardBody(created);
-    // 送った URL のものでなければ、この Worker の Webhook として保存しない。
+    // Only store a webhook if its URL matches the one we submitted.
     if (!result.success || !sameURL(result.data.data.url, url)) return { kind: "unavailable" };
     return { kind: "ready", id: result.data.data.id, valid: result.data.data.valid, created: true };
   }

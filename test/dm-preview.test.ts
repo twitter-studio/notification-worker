@@ -40,7 +40,10 @@ async function open(sealed: string | undefined) {
 const bytesOf = (source: DmPreviewSource) =>
   new TextEncoder().encode(JSON.stringify({ ...source, occurred_at: occurredAt })).length;
 
-/** `shape` の平文がちょうど上限になる X Chat の暗号化イベントの長さで、送った人と鍵変更の付いた中身を作る。 */
+/**
+ * Build a payload with sender and key change. Size the encrypted X Chat event so the plaintext for
+ * `shape` exactly fills the limit.
+ */
 function chatFitting(shape: (source: DmPreviewSource) => DmPreviewSource): DmPreviewSource {
   const base = (length: number): DmPreviewSource => ({
     kind: "x_chat",
@@ -54,7 +57,7 @@ function chatFitting(shape: (source: DmPreviewSource) => DmPreviewSource): DmPre
   return base(budget - bytesOf(shape(base(0))));
 }
 
-describe("DM の暗号化した中身の大きさ", () => {
+describe("encrypted DM payload size", () => {
   afterEach(() => vi.restoreAllMocks());
 
   const seal = (source: DmPreviewSource) =>
@@ -62,24 +65,24 @@ describe("DM の暗号化した中身の大きさ", () => {
   const withoutImage = { ...sender, profile_image_url: undefined };
   const handleOnly = { ...withoutImage, name: undefined };
 
-  /** 平文をちょうど上限にする形と、その形で開けたときに入っているはずの送った人と鍵変更。 */
+  /** For each shape at the plaintext size limit, check the decrypted sender and key change. */
   const levels: [
     string,
     (value: DmPreviewSource) => DmPreviewSource,
     { sender: unknown; keyChange: boolean; trimmed: string },
   ][] = [
     [
-      "上限に収まれば、送った人と鍵変更をそのまま入れる",
+      "keeps the sender and key change when both fit",
       (value) => value,
       { sender, keyChange: true, trimmed: "none" },
     ],
     [
-      "収まらなければ、まず鍵変更を省き、名前とアイコンは残す",
+      "drops the key change first to preserve the name and avatar",
       (value) => ({ ...value, conversation_key_change_event: undefined }),
       { sender, keyChange: false, trimmed: "key_change" },
     ],
     [
-      "それでも収まらなければ、アイコンの URL を省く",
+      "drops the avatar URL next if still over the limit",
       (value) => ({ ...value, sender: withoutImage, conversation_key_change_event: undefined }),
       {
         sender: { id: sender.id, name: sender.name, username: sender.username },
@@ -88,18 +91,18 @@ describe("DM の暗号化した中身の大きさ", () => {
       },
     ],
     [
-      "それでも収まらなければ名前を省き、@ユーザー名は残す",
+      "then drops the name but keeps the username",
       (value) => ({ ...value, sender: handleOnly, conversation_key_change_event: undefined }),
       { sender: { id: sender.id, username: sender.username }, keyChange: false, trimmed: "name" },
     ],
     [
-      "名前を省いても収まらなければ、送った人も省く",
+      "drops the entire sender if removing the name is insufficient",
       (value) => ({ ...value, sender: undefined, conversation_key_change_event: undefined }),
       { sender: undefined, keyChange: false, trimmed: "sender" },
     ],
   ];
 
-  it("鍵変更のない X Chat は、その段を飛ばしてアイコンの URL から省く", async () => {
+  it("starts with the avatar URL for X Chat events without a key change", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const fitting = chatFitting((value) => ({
       ...value,
@@ -136,7 +139,7 @@ describe("DM の暗号化した中身の大きさ", () => {
       expect(logged).not.toContain(value);
   });
 
-  it("本文だけでも収まらなければ送らず、収まらなかったことだけをログに残す", async () => {
+  it("skips delivery when the message alone is too large and logs only the size failure", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const source = chatFitting((value) => ({
       ...value,

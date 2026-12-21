@@ -3,8 +3,8 @@ import { normalizeMockEvents } from "../src/normalize";
 
 const now = new Date("2026-11-04T12:00:00.000Z");
 
-describe("模擬のイベントの正規化", () => {
-  it("ID に印を付け、時刻を UTC にそろえ、follow には post_id を付けない", () => {
+describe("mock event normalization", () => {
+  it("prefixes IDs, normalizes timestamps to UTC, and omits post_id for follows", () => {
     const result = normalizeMockEvents(
       {
         events: [
@@ -34,7 +34,7 @@ describe("模擬のイベントの正規化", () => {
     });
   });
 
-  it("イベントの時刻から 1 日を過ぎたものと、5 分より先のものは落とす (境目は送る)", () => {
+  it("drops events over one day old or over five minutes ahead and keeps boundary values", () => {
     const at = (ms: number) => new Date(now.getTime() + ms).toISOString();
     const day = 24 * 60 * 60 * 1000;
     const minutes = 60 * 1000;

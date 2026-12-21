@@ -20,22 +20,25 @@ export type DmPreviewSource = { sender?: DmSender | undefined } & (
     }
 );
 
-/** APNs の上限に収める平文の大きさ (12 バイトの nonce と 16 バイトの tag を足し、Base64URL にして 3400 文字以内)。 */
+/**
+ * Plaintext size limit for APNs. With a 12-byte nonce and 16-byte tag, the Base64URL string must
+ * fit in 3,400 characters.
+ */
 const MAX_PLAINTEXT_BYTES = 2522;
 
 /**
- * 上限に収めるために、省く順のどこまで省いたか。前の段 (あったもの) も省いている。ログには、この名前だけを出す。
- * 省く順を変えた版の前後では、同じ名前でも省いたものが違う (#75、#77)。
+ * Log only the last omission step needed to fit. All earlier fields, if present, were also dropped.
+ * The fields associated with a step can vary across versions (#75, #77).
  */
 type Trimmed = "none" | "profile_image" | "name" | "key_change" | "sender";
 
 /**
- * 上限に収まらないときに省く順。鍵変更、アイコンの URL、名前、送った人の順に省く。
- * X Chat の鍵変更と暗号化したイベントはどちらも大きく、鍵変更を残すと、名前とアイコンが入らなかった
- * (2026-11-12、#75、#77)。1 対 1 の会話の鍵はめったに変わらず、端末は本文表示の設定のときに保存した鍵変更で
- * 照合できる。設定の後に鍵が変わると、設定し直すまで本文は開けないが、端末は確かめられない送った人として出す
- * (tweetbox #450)。オーナーの判断で、本文がいつも開けることより、名前とアイコンを出すことを選んだ。
- * 名前を省いても、端末は @ユーザー名を題に出す。
+ * Drop the key change, avatar URL, name, then sender to fit the size limit. Large X Chat key
+ * changes and encrypted events left no room for names and avatars (2026-11-12, #75, #77). Direct
+ * conversation keys rarely change. The device can verify messages using the key change saved during
+ * setup. After a key change, previews require setup again and the sender appears unverified
+ * (tweetbox #450). The owner prioritized showing the sender's name and avatar over always
+ * decrypting previews. When the name is dropped, the device shows the username in the title.
  */
 function smaller(source: DmPreviewSource): [DmPreviewSource, Trimmed][] {
   const withoutKeyChange: DmPreviewSource =
@@ -106,8 +109,8 @@ export async function sealDmPreview({
     }
     encoded.fill(0);
   }
-  // 結果の名前 (何を省いたか) だけを残す。DM の種類や送った人の有無は、ログの決まり (件数、設定の名前、
-  // エラーの名前だけ) の外なので出さない。
+  // Log only the omission step. DM type and sender presence fall outside the logging policy, which
+  // permits counts, setting names, and error names only.
   console.info({ event: "dm_preview_sealed", outcome: trimmed });
   if (plaintext === undefined) return undefined;
   const rawKey = Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (char) =>

@@ -19,7 +19,7 @@ function run(args, handler) {
   );
 }
 
-test("接続コードの発行は通信せず拒否する", () => {
+test("rejects requests to issue connection codes without making network calls", () => {
   const result = run(
     ["issue", "https://worker.example", "123"],
     `async () => { process.exit(2); }`,
@@ -29,7 +29,7 @@ test("接続コードの発行は通信せず拒否する", () => {
   assert.match(result.stderr, /list HTTPS_WORKER_ORIGIN or revoke/);
 });
 
-test("管理者は接続した配送先の一覧を確認できる", () => {
+test("allows admins to list paired destinations", () => {
   const result = run(
     ["list", "https://worker.example"],
     `async (url, init) => {
@@ -41,7 +41,7 @@ test("管理者は接続した配送先の一覧を確認できる", () => {
   assert.equal(result.stdout, `123 ${routeID} mention,reply - x-login -\n`);
 });
 
-test("管理者は指定した配送先だけを解除できる", () => {
+test("allows admins to revoke just the specified destination", () => {
   const result = run(
     ["revoke", "https://worker.example", routeID],
     `async (url, init) => {

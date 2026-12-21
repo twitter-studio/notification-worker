@@ -6,11 +6,11 @@ dist/
 !.dev.vars.example
 coverage/
 *.log
-# wrangler は .dev.vars がないと .env 系を手元の秘密として読む。
+# Without .dev.vars, Wrangler reads local secrets from .env files.
 .env
 .env.*
 !.env.example
-# 利用者が wrangler.jsonc から作る、自分の設定 (自分の Worker の名前や URL を入れる)。
-# wrangler.jsonc (ボタンの設定) と wrangler.example.jsonc (基本の設定) のほかは、手元の設定としてコミットしない。
+# Users copy wrangler.jsonc and set their own Worker names and URLs. Only commit wrangler.jsonc
+# (deployment button) and wrangler.example.jsonc (base configuration).
 /wrangler.*.json*
 !/wrangler.example.jsonc

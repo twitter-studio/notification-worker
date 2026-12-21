@@ -1,27 +1,27 @@
-# ADR-0004: 同じ投稿のmention・replyを1通知へまとめる
+# ADR-0004 — One notification for a mention and reply on the same post
 
-Status: Accepted / 2026-11-05。対象: [X-002 #16](https://github.com/twitter-studio/notification-worker/issues/16)。ADR-0002の重複除去キーを更新する。
+Status: Accepted / 2026-11-05. Applies to [X-002 #16](https://github.com/twitter-studio/notification-worker/issues/16). Updates the deduplication key in ADR-0002.
 
-## 背景
+## Context
 
-[QA-002の実接続](../verification/2026-11-05-qa002.md)で、同じ検証投稿についてmentionとreplyが各1件届き、中継も実機も2通知になった。2件のOS通知が同じ投稿を開くことを確認した。従来のキーは種類を含むため、別の配信として受け付けていた。元の未特定通知が同じ原因だったかは分からない。
+During the [QA-002 live test](../verification/2026-11-05-qa002.md), one test post generated a mention and a reply. Both reached the relay and the device as separate notifications. We confirmed that both OS notifications opened the same post. The previous key included the event type, so the relay accepted both as distinct deliveries. Whether this also explains the original unidentified notification is unknown.
 
-## 判断
+## Decision
 
-現在許可しているmention・直接replyは、本人宛ての新しい投稿を知らせる1つの通知として扱う。`X_EVENT_ID_SECRET` によるHMACの入力を `twitter-studio/x-post/v2`、本人ID、投稿IDとし、種類・配信UUID・時刻は入れない。形式は `x2_` と正規Base64URL 43文字。別本人・別投稿・別鍵は異なるIDになる。
+For the currently supported mentions and direct replies, treat a new post addressed to the account owner as one notification. Use `X_EVENT_ID_SECRET` to compute an HMAC over `twitter-studio/x-post/v2`, the owner ID, and the post ID. Exclude event type, delivery UUID, and time. Format the result as `x2_` followed by 43 canonical Base64URL characters. Different owners, posts, or keys produce different IDs.
 
-受信した種類と中継payloadはそのまま残す。先に中継が受け付けた種類で1件を送り、後の同じ投稿は既存APIの `duplicate` で止める。種類の優先順位を保存するDBや待機窓は追加しない。APNsの表示文と遷移先はどちらの種類でも同じ投稿なので、到着順による種類の違いは表示に影響しない。
+Preserve the incoming type and relay payload. The first type accepted by the relay generates a notification. Any later event for the same post stops at the existing API's `duplicate` response. No database or waiting window is needed for prioritizing types. Both types display the same APNs text and open the same post, so arrival order has no visible effect.
 
-運営APIは同じアカウントとevent IDを重複として扱い、typeの違いでは再送しない。利用者Workerの署名・本人確認・宛先binding・再送期限と上限は変更しない。投稿IDや相関キーをログへ追加しない。
+The operator's API deduplicates by account and event ID. A different type alone cannot trigger a second delivery. Preserve the user Worker's signature verification, identity checks, destination binding, retry deadline, and attempt limit. Keep post IDs and correlation keys out of logs.
 
-## 切り替え
+## Cutover
 
-未リリースのため、旧 `x1_` jobの読み替えは作らない。新schemaは `x2_` のみ受け、旧jobは不正jobとして送らず破棄する。実配置前に購読解除と不在確認、X入口無効、Queueの件数・bytesが0であることを確かめる。旧jobが残っていたら配置しない。再有効化後に古いWebhookのreplayを要求しない。
+This system has yet to ship, so provide no conversion for legacy `x1_` jobs. The new schema accepts only `x2_` and discards old jobs as invalid without sending them. Before deployment, unsubscribe, verify the subscriptions are gone, disable the X endpoint, and confirm that both queue count and bytes are zero. Do not deploy with old jobs pending. Do not request replay of older webhooks after reactivation.
 
-旧キーの受理済み履歴とは照合しないため、切り替え後に同じ過去イベントを再受信すると、新規キーとして受理されうる。これは既存利用者への移行策ではない。招待制sandboxの停止を伴う切り替えとして検証し、通常の移行が必要になった場合は別の判断を行う。
+The new scheme does not consult acceptance history under the old key. If an old event arrives after cutover, the relay may accept it under a new key. Verify this as a cutover with downtime in the invitation-only sandbox. A general migration for existing users would need a separate decision.
 
-## 検証と残るゲート
+## Verification and outstanding checks
 
-署名済み合成Webhookでmention先着・reply先着・同一種類の再送を確認する。両種類は同じ通知IDを持ち、中継のaccepted/duplicateを処理してackする。別本人・別投稿・別鍵の分離、旧jobの非送信、ログの秘密除外も確認する。
+Use signed synthetic webhooks to test mention-first and reply-first ordering and redelivery of the same type. Both types share a notification ID. Verify that the Worker handles the relay's accepted and duplicate outcomes and acknowledges each job. Verify separation by owner, post, and key, rejection of legacy jobs without delivery, and exclusion of secrets from logs.
 
-修正版の実配置と新たなX試験は別承認。将来quote・likeなどを加える場合は、この投稿作成用キーをそのまま使わず、通知単位を先に決める。
+Actual deployment of the fix and further X testing require separate approval. For future types such as quotes and likes, define the notification unit before deciding whether to reuse this post creation key.

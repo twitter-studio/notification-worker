@@ -1,83 +1,83 @@
-# X Webhook 初期接続の検証記録
+# Initial X webhook connection verification
 
-2026-11-04。関連: [RELEASE-001](https://github.com/twitter-studio/notification-docs/issues/3)。配置したコードは `1f15b7e7ebb2085ad931d880f39c8fa7b6bf0d8c`。X の受信処理は PR #5、本人認可 CLI は PR #7 でレビュー・検証済み。
+2026-11-04. Related issue [RELEASE-001](https://github.com/twitter-studio/notification-docs/issues/3). We deployed `1f15b7e7ebb2085ad931d880f39c8fa7b6bf0d8c`. Review and verification covered X ingestion in PR #5 and the user authorization CLI in PR #7.
 
-## 承認と実行範囲
+## Approval and scope
 
-オーナーは、利用者側 Worker と Queue の作成、3つの secret の保存、CLI 初期配置、本人確認と Webhook 登録・CRC 検証を承認した。今回限り、保護した GitHub Environment 経由の配置規則の例外を承認した。上限は X API 10要求・既存クレジット1USD、自動検証100 HTTP要求・2時間。イベント購読・投稿取得・投稿操作・新しい D1・Cloudflare プラン変更は対象外。
+The owner approved creation of a user Worker and queue, storage of three secrets, initial deployment by CLI, identity verification, webhook registration, and CRC verification. The owner granted a one-time exception to the protected GitHub Environment deployment rule. Limits were 10 X API requests, USD 1 of existing credit, 100 automated HTTP verification requests, and two hours. Event subscriptions, post retrieval, posting actions, new D1 databases, and Cloudflare plan changes were out of scope.
 
-旧ポータルでは課金条件を確認できず、一旦停止した。その後、追加承認に基づき新 Console に `Tweetbot Notification Sandbox` を作成した。既存の `Tweetbot Studio` が表示され、オーナーが従来の Free プロジェクトから Pay Per Use の Development へ移動した。Console はキー・token・アプリ ID が変わらないと表示した。新しいアプリは作成していない。
+We paused when we could not verify billing terms in the old portal. With additional approval, we created `Tweetbot Notification Sandbox` in the new Console. The existing `Tweetbot Studio` app appeared there, and the owner moved it from the old Free project to Pay Per Use Development. The Console indicated that keys, tokens, and the app ID would remain unchanged. We created no new app.
 
-追加承認に基づき請求サイクル支出上限を1USDに設定し、保存成功と画面の `$1.00` を確認した。最小購入額は5USDだったため、オーナーが購入した。購入直後の残高5USD、当時のサイクル支出0USD、自動チャージ利用不可を確認した。検証後はクレジット API が200で、プリペイド5USD・無料5USD・合計10USDを返した。無料分の付与や反映時差があるため、この残高から今回の請求額を算出していない。最終利用額の Console 再確認は、ブラウザの手動操作と競合して未実施。購入額と API の支出上限は別の設定。
+With further approval, we set the billing cycle spending limit to USD 1 and confirmed both a successful save and `$1.00` on screen. The owner bought the minimum of USD 5. Immediately afterward, we verified a USD 5 balance, USD 0 spent that cycle, and automatic top-up unavailable. After verification, the credits API returned 200 with USD 5 prepaid and USD 5 free, for USD 10 total. We did not calculate charges from that balance because free credits and reporting delays could affect it. A conflict with manual browser activity prevented a final Console check of actual usage. The purchase amount and API spending cap are separate settings.
 
-## 作成した構成
+## Resources and configuration
 
-| 項目             | 設定                                                                        |
-| ---------------- | --------------------------------------------------------------------------- |
-| 利用者 Worker    | `notification-worker`                                                       |
-| Worker URL       | `https://notification-worker.zunda-dev.workers.dev`                         |
-| Queue            | `notification-x-events`                                                     |
-| Queue の保持期間 | 作成時に `86400` 秒を指定                                                   |
-| consumer         | batch 1、待ち1秒、並列1、再試行5回                                          |
-| 中継先           | 既存 sandbox の `notification-service.zunda-dev.workers.dev`                |
-| secrets          | `X_OAUTH2_CLIENT_SECRET`、`RELAY_TOKEN`、独立した乱数の `X_EVENT_ID_SECRET` |
-| 最終状態         | `ENABLE_X_ACTIVITY=false`、`ENABLE_MOCK_EVENTS=false`                       |
-| 観測設定         | query を秘匿、invocation logs と traces は無効                              |
+| Item            | Setting                                                                                |
+| --------------- | -------------------------------------------------------------------------------------- |
+| User Worker     | `notification-worker`                                                                  |
+| Worker URL      | `https://notification-worker.zunda-dev.workers.dev`                                    |
+| Queue           | `notification-x-events`                                                                |
+| Queue retention | `86400` seconds specified at creation                                                  |
+| Consumer        | Batch size 1, wait 1 second, concurrency 1, 5 retries                                  |
+| Relay           | Existing sandbox at `notification-service.zunda-dev.workers.dev`                       |
+| Secrets         | `X_OAUTH2_CLIENT_SECRET`, `RELAY_TOKEN`, and an independent random `X_EVENT_ID_SECRET` |
+| Final state     | `ENABLE_X_ACTIVITY=false`, `ENABLE_MOCK_EVENTS=false`                                  |
+| Observability   | Query redaction enabled, invocation logs and traces disabled                           |
 
-Queue の作成と `wrangler queues info notification-x-events` が成功し、producer・consumer がいずれも `notification-worker` 1件であることを確認した。secret の bulk 保存は3件成功。本人 token と App-only Bearer Token は Mac の所有者限定ファイルに保持し、Worker や運営 D1 に保存していない。中継の資格情報はオーナーがアプリで入れ替えたものを使用した。
+Queue creation and `wrangler queues info notification-x-events` succeeded. We confirmed that `notification-worker` was the sole producer and sole consumer. The bulk secret operation saved all three secrets. The user token and app-only bearer token remained in owner-only files on the Mac, outside the Worker and the operator's D1 database. We used the relay credential the owner rotated in the app.
 
-観測設定は配置した構成の値。Cloudflare が実際に付けるログ metadata の確認は未実施。資格情報・本人の ID・認可コード・CRC token・Webhook ID・応答本文はこの記録に含めない。
+The observability settings above reflect the deployed configuration. We did not inspect the metadata Cloudflare actually includes in logs. This record omits credentials, the owner's ID, authorization codes, CRC tokens, webhook IDs, and response bodies.
 
-## 実行結果
+## Results
 
-X API は以下の4要求だけ。各要求を送る前に、秘密を含まないローカルの要求数記録へ加算した。リダイレクトと自動再試行は無効。応答本文は64KiBまで、token はコマンド引数に渡さずメモリから HTTP header に設定した。
+We made only the four X API requests below. Before each request, we incremented a local counter containing no secrets. We disabled redirects and automatic retries and limited response bodies to 64 KiB. Tokens went from memory into HTTP headers, never through command arguments.
 
-| 要求                   | 結果                                      |
-| ---------------------- | ----------------------------------------- |
-| `GET /2/users/me`      | 200。認可した本人アカウントとの一致を確認 |
-| `GET /2/webhooks`      | 200。既存件数0                            |
-| `POST /2/webhooks`     | 200。登録先 URL が一致し、`valid: true`   |
-| `GET /2/usage/credits` | 200。プリペイド5USD・無料5USD・合計10USD  |
+| Request                | Result                                         |
+| ---------------------- | ---------------------------------------------- |
+| `GET /2/users/me`      | 200. The account matched the authorized owner. |
+| `GET /2/webhooks`      | 200. No existing webhooks.                     |
+| `POST /2/webhooks`     | 200. The URL matched and `valid: true`.        |
+| `GET /2/usage/credits` | 200. USD 5 prepaid, USD 5 free, USD 10 total.  |
 
-登録先は `/webhooks/x`。CRC 時だけ入口を有効化し、実際の X の CRC を受け付けた。これで、今回の X の CRC token とサービスの文字種制限が適合することを確認した。すべての将来の token 形式への適合を証明したものではない。
+We registered `/webhooks/x` and enabled it only for CRC. It accepted the actual X challenge. This confirms compatibility between the service's character restrictions and this particular CRC token. Future token formats may differ.
 
-配置と確認の順序:
+### Deployment and verification sequence
 
-1. 専用構成で `wrangler deploy --dry-run` を実行し、成功した。
-2. 両入口を無効にして初期配置した。version は `f2979d1e-fb41-4282-b305-234ef5c3c3df`。
-3. 3つの secret を保存した。
-4. `/health` は200、`/webhooks/x` と `/webhooks/mock` は404だった。
-5. X 入口だけを有効化した。version は `5a821329-d09e-4c16-8b6f-c9c4ebbca514`。
-6. X に Webhook を1件登録し、`valid: true` を確認した。
-7. `finally` で入口を無効に戻して再配置した。最終 version は `97ed5a2e-a7f5-4281-a09f-480a3b383448`。
-8. 再び `/health` は200、両入口は404であることを確認した。
+1. Ran `wrangler deploy --dry-run` with the dedicated configuration successfully.
+2. Deployed the initial version `f2979d1e-fb41-4282-b305-234ef5c3c3df` with both endpoints disabled.
+3. Saved the three secrets.
+4. Verified that `/health` returned 200 and `/webhooks/x` and `/webhooks/mock` returned 404.
+5. Enabled only the X endpoint in version `5a821329-d09e-4c16-8b6f-c9c4ebbca514`.
+6. Registered one webhook with X and verified `valid: true`.
+7. Disabled the endpoint again in `finally` and redeployed. The final version was `97ed5a2e-a7f5-4281-a09f-480a3b383448`.
+8. Confirmed another 200 on `/health` and 404 on both endpoints.
 
-アプリへの直接の HTTP 確認は計6要求。X の API 要求4件と合わせて10要求で、Cloudflare 管理 API の CLI 操作は別途行った。初期接続は2時間以内に終了した。イベント購読は作成しておらず、Queue の実イベント処理や APNs 到達を今回確認したとはしない。
+Six direct HTTP checks against the app and four X API requests totaled 10 requests. CLI operations against the Cloudflare management API ran separately. Initial connection finished within two hours. We created no event subscription and did not verify live queue processing or APNs delivery in this test.
 
-## 保持状態と次の確認
+## Retained resources and next checks
 
-Worker、Queue、secrets、登録した Webhook を次の検証用に保持する。運営 API、D1、端末登録は変更していない。
+We kept the Worker, queue, secrets, and registered webhook for the next test. The operator's API, D1, and device registrations remained unchanged.
 
-X 入口を無効にしているため、将来の定期 CRC には404を返す。登録時の `valid: true` が維持されるとは限らない。次の承認済み検証では、入口を有効化して Webhook の状態を読み、必要なら再検証してから購読する。
+The disabled X endpoint returns 404 to subsequent periodic CRC checks. The registration result `valid: true` may lapse. For the next approved test, enable the endpoint, read the webhook status, and reverify if needed before subscribing.
 
-残る確認は次のとおり。
+Remaining checks include the following.
 
-- 最終利用額、支出上限と自動チャージ状態の再確認。
-- 本人 token の期限確認。今回の認可は `tweet.read users.read` のみで refresh token はない。
-- 本人の mention・direct reply だけを対象とする期限付き購読について、費用・有効期間・解除を含めた追加承認。
-- 実イベントの署名、Queue 経由の中継、APNs 到達、通知タップ。
-- Queue の停滞・破棄の監視と、購読解除・失効・秘密の入れ替え・リソース削除の実運用。
-- production の App Attest / APNs、招待制、公開リリースの判断。
+- Recheck final usage, spending limit, and automatic top-up status.
+- Check user token expiration. This authorization covered only `tweet.read users.read` with no refresh token.
+- Get additional approval covering cost, duration, and removal for expiring subscriptions limited to the owner's mentions and direct replies.
+- Check real event signatures, relay delivery through the queue, APNs delivery, and notification taps.
+- Monitor backlog and discards. Exercise unsubscription, revocation, secret rotation, and resource cleanup in the live environment.
+- Decide on production App Attest / APNs, invitation-only access, and public release.
 
-## リポジトリの検証
+## Repository checks
 
-記録を追加したブランチで `pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm build`、`git diff --check` が成功した。workerd の58テストと OAuth CLI の19テストが通った。`build` は配置を伴わない dry-run。最初の lint は Markdown 表の整形で失敗し、Biome で整形後に再実行して成功した。
+On the branch adding this record, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and `git diff --check` succeeded. All 58 workerd tests and 19 OAuth CLI tests passed. The build ran in dry-run mode without deploying. The initial lint failed on Markdown table formatting. Formatting with Biome and rerunning resolved it.
 
-今回の PR は文書だけで、既存コードと配置したコードは同じ。リポジトリ規則上、文書のみの変更はレビュワーエージェントによるコードレビューの対象外。
+This documentation-only PR left the existing code identical to what we deployed. Under the repository rules at the time, docs-only changes were outside the code review agent's scope.
 
-## 根拠
+## References
 
-- [Webhook API](https://docs.x.com/x-api/webhooks/introduction): 管理は App-only Bearer Token、署名と CRC は Client Secret。
-- [Webhook 登録](https://docs.x.com/x-api/webhooks/create-webhook): 登録先と応答の `valid`。
-- [X の料金とクレジット](https://docs.x.com/x-api/getting-started/pricing): 残高・支出上限・自動チャージ。
-- [Queue の料金](https://developers.cloudflare.com/queues/platform/pricing/): 無料枠と保持期間、再試行で増える操作数。
+- [Webhook API](https://docs.x.com/x-api/webhooks/introduction) — app-only bearer token for management, client secret for signatures and CRC.
+- [Webhook registration](https://docs.x.com/x-api/webhooks/create-webhook) — registration URL and `valid` in the response.
+- [X pricing and credits](https://docs.x.com/x-api/getting-started/pricing) — balance, spending cap, and automatic top-up.
+- [Queues pricing](https://developers.cloudflare.com/queues/platform/pricing/) — free quota, retention, and extra operations from retries.

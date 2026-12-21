@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   analyze:
-    # 非公開のFree repoでは利用できないため、公開後だけ解析する。
+    # Run only in public repositories. CodeQL is unavailable for private repositories on the Free plan.
     if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -7,11 +7,11 @@ import { experimental_readRawConfig } from "wrangler";
 const root = resolve(import.meta.dirname, "../..");
 const read = (name) => experimental_readRawConfig({ config: resolve(root, name) }).rawConfig;
 /**
- * 設定に置かない、任意の vars。ボタンの配置の画面は vars をどれも必須の欄にするので、空でよいものは置かない (#59)。
- * ボタンで写した先のリポジトリでは、利用者が `wrangler.jsonc` に足すことがある。
+ * The deployment form requires every variable, so omit optional variables (#59). Users may add them
+ * to wrangler.jsonc in the repository created by the button.
  */
 const optionalVars = ["X_USER_ID", "X_WEBHOOK_ID"];
-/** ボタンで写した先のリポジトリの CI か。写した先では、配置の画面で入れた値 (入口を開くなど) が書き込まれることがある。 */
+/** Detect CI in a copy where the deployment form may have changed values or enabled endpoints. */
 const copied =
   process.env.GITHUB_REPOSITORY !== undefined &&
   process.env.GITHUB_REPOSITORY !== "twitter-studio/notification-worker";
@@ -20,8 +20,8 @@ const secrets = [
 ].map(([, name]) => name);
 
 /**
- * 配置の画面で利用者が変えられるもの (Worker と Queue の名前、vars の値) を除く。ボタンで写した先のリポジトリに、画面で
- * 入れた値が書き込まれても、比べられるように。vars は名前だけを比べる。
+ * Ignore user-configurable Worker and Queue names and compare only variable names. The deployment
+ * form can write user values to the repository it creates.
  */
 function withoutNames({ name: _name, queues, vars, ...config }) {
   return {
@@ -36,7 +36,7 @@ function withoutNames({ name: _name, queues, vars, ...config }) {
   };
 }
 
-test("ボタンの設定は、基本の設定に端末の接続と回数の上限を足しただけ", () => {
+test("the button adds only device pairing and rate limits to the base configuration", () => {
   const button = read("wrangler.jsonc");
   const base = read("wrangler.example.jsonc");
   const { main, durable_objects, migrations, ratelimits, ...rest } = withoutNames(button);
@@ -51,11 +51,11 @@ test("ボタンの設定は、基本の設定に端末の接続と回数の上�
     ratelimits.map(({ name, simple }) => [name, simple]),
     [["CONNECT_LIMITER", { limit: 10, period: 60 }]],
   );
-  // Queue の producer と consumer は、同じ Queue を指す。
+  // The producer and consumer must use the same queue.
   assert.equal(button.queues.producers[0].queue, button.queues.consumers[0].queue);
 });
 
-test("ボタンの設定は、入口を閉じたまま配置し、秘密を平文の変数に置かない", () => {
+test("the button deploys with endpoints disabled and keeps secrets out of plain-text variables", () => {
   const button = read("wrangler.jsonc");
   if (!copied) {
     assert.equal(button.vars.ENABLE_X_ACTIVITY, "false");
@@ -73,11 +73,11 @@ test("ボタンの設定は、入口を閉じたまま配置し、秘密を平�
     "X_PREVIEW_BEARER_TOKEN",
   ];
   for (const name of [...secrets, ...optional]) assert.equal(button.vars[name], undefined, name);
-  // ボタンは .dev.vars.example の秘密をどれも必須の欄にするので、任意の秘密を並べない。
+  // The button requires every secret in .dev.vars.example, so omit optional secrets.
   for (const name of optional) assert.ok(!secrets.includes(name), name);
 });
 
-test("ボタンの配置の画面で入れる値と、説明が 1 対 1 で対応する", () => {
+test("each deployment form field has exactly one description", () => {
   const button = read("wrangler.jsonc");
   const described = Object.keys(
     JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).cloudflare.bindings,

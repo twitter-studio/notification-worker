@@ -33,15 +33,17 @@ try {
     for (const route of routes) {
       if (!/^[1-9][0-9]{0,18}$/.test(route.x_user_id) || !/^[a-f0-9-]{36}$/.test(route.route_id))
         throw new Error();
-      // バージョン1 の Worker は種類と DM プレビューを返さない。一覧は外す配送先を確かめるのに使うので、止めずに ? を出す。
+      // Version 1 omits types and DM previews. Show ? so an admin can still identify the
+      // destination to revoke.
       const listed =
         Array.isArray(route.event_types) &&
         route.event_types.every((type) => typeof type === "string" && types.includes(type));
       const eventTypes = listed ? route.event_types.join(",") || "-" : "?";
       const preview =
         typeof route.dm_preview === "boolean" ? (route.dm_preview ? "dm-preview" : "-") : "?";
-      // X のログインでつないだか (x-login) と、つないだ時刻。覚えのない接続を見つけるのに使う。以前のバージョンの Worker は返さない。
-      // つなぎ方を記録するようになる前のルートは null (-)。以前のバージョンの Worker は返さない (?)。
+      // Show whether the connection used X login and when it was created to help spot unfamiliar
+      // connections. Earlier routes have a null login method (-). Older Workers omit these fields
+      // (?).
       const via =
         route.x_login === null
           ? "-"

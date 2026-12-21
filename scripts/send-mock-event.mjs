@@ -1,14 +1,13 @@
-// 模擬のイベントを、自分の Worker の POST /webhooks/mock へ、署名して送る (README の「模擬のイベントで試す」)。
-// 使い方: node --env-file=.dev.vars scripts/send-mock-event.mjs https://<自分の Worker>.workers.dev [種類] [post_id]
-// 鍵は、コミットしない .dev.vars から読む。コマンドの引数にも、`MOCK_WEBHOOK_SECRET=… node …` のような命令の行にも書かない
-// (どちらも、シェルの履歴に鍵が残るため)。
+// Sign a mock event and send it to POST /webhooks/mock on your Worker. See the README for details.
+// Read the key from the untracked .dev.vars file. Command arguments and inline assignments like
+// `MOCK_WEBHOOK_SECRET=… node …` would leave the key in shell history.
 import { createHmac, randomUUID } from "node:crypto";
 
 const [workerUrl, kind = "mention", postId = "1234567890123456789"] = process.argv.slice(2);
 const secret = process.env.MOCK_WEBHOOK_SECRET;
 if (workerUrl === undefined || secret === undefined || secret.length < 32) {
   console.error(
-    "usage: node --env-file=.dev.vars scripts/send-mock-event.mjs <Worker の URL> [種類] [post_id] (.dev.vars に 32 文字以上の MOCK_WEBHOOK_SECRET を置く)",
+    "usage: node --env-file=.dev.vars scripts/send-mock-event.mjs <worker-url> [kind] [post_id] (set MOCK_WEBHOOK_SECRET to at least 32 characters in .dev.vars)",
   );
   process.exit(2);
 }

@@ -9,24 +9,29 @@ import type { RelayDeps } from "./relay";
 import { XUserID } from "./x-activity";
 import { ensureSubscriptions, readJSON, scopesFor } from "./x-subscriptions";
 
-/** DM 通知の本文の設定に要る scope。接続のログインの許可を使うときは、接続の scope がこれを含むことを確かめる。 */
+/**
+ * Scopes for DM preview setup. Only reuse the connection login grant if it includes all of them.
+ */
 export const dmPreviewScopes = ["tweet.read", "users.read", "dm.read"] as const;
 
 type Store = NonNullable<ReturnType<typeof pairingStore>>;
 type NotificationType = (typeof X_NOTIFICATION_TYPES)[number];
 
 /**
- * アプリが ASWebAuthenticationSession で受け取る戻り先。
- * HTTPS の戻り先はアプリの関連ドメインでなければならず、利用者ごとに違う Worker のホストは関連付けられない (ADR-0008)。
+ * ASWebAuthenticationSession delivers this callback to the app. HTTPS callbacks require associated
+ * domains, which cannot cover every user's Worker host (ADR-0008).
  */
 const appCallback = "tweetbox-worker://connect";
 const loginLifetime = 10 * 60_000;
 /**
- * 本人を確かめた後、購読を作ってコードを出すまでの期限。この間は、そのアカウントの購読を片付けで消さない。
- * 購読を作る処理には、これより 1 分短い締め切りを付け、期限の中でコードを出し終える。
+ * Protect the account's subscriptions from cleanup between identity verification and code issuance.
+ * End subscription creation one minute early to leave time to issue the code.
  */
 const processingLease = 5 * 60_000;
-/** ログインを始めたブラウザに置く Cookie。`__Host-` で、この Worker のホストのパス全体だけに付く。 */
+/**
+ * Set in the browser starting login. The __Host- prefix scopes it to this Worker host across all
+ * paths.
+ */
 const browserCookie = "__Host-tweetbox-connect";
 export const Random = /^[A-Za-z0-9_-]{22,128}$/;
 const TokenReply = z.object({
@@ -58,14 +63,15 @@ function redirect(location: string, cookie?: string): Response {
 
 const clearCookie = `${browserCookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
 
-/** アプリへ戻す。アプリは state が自分の出したものかを確かめてから、コードで接続する。 */
+/** Return to the app. The app verifies its state before redeeming the code. */
 function toApp(values: Record<string, string>): Response {
   return redirect(`${appCallback}?${new URLSearchParams(values)}`, clearCookie);
 }
 
 /**
- * `/connect` で断ったわけを、ログインを始めたアプリへ戻す。文字だけのページを返すと、利用者は認証のシートを閉じるしかなく、
- * アプリには「キャンセルした」と出る。`app_state` が 1 つだけで形が合うときだけ戻す (読めなければ、どのログインのものか分からない)。
+ * Return /connect errors to the initiating app. A text page would force users to dismiss the sheet,
+ * which the app interprets as cancellation. Only one valid app_state can unambiguously identify the
+ * login.
  */
 function refuse(params: URLSearchParams, status: number, message: string, error: string): Response {
   const [appState, ...rest] = params.getAll("app_state");
@@ -102,12 +108,14 @@ export function cookieValue(request: Request, cookie: string): string | undefine
 }
 
 /**
- * 回数を数える接続元。IPv6 は /64 にまとめる (1 人が /64 の中でアドレスを変えて、上限を抜けられないように)。
- * Cloudflare の文書は IP を鍵にすることを勧めていないが、この入口にはログインの前に使える利用者の識別子がない。
+ * Group IPv6 addresses by /64 so clients cannot bypass the limit by changing addresses within a
+ * prefix. Cloudflare discourages IP-based keys, but this endpoint lacks a user identifier before
+ * login.
  */
 export function sourceKey(address: string): string {
   if (!address.includes(":")) return address;
-  // IPv4 を IPv6 の形で書いたもの (`::ffff:192.0.2.1`) は、IPv4 として数える (/64 にまとめると、すべて同じ鍵になる)。
+  // Treat IPv4-mapped IPv6 addresses (e.g. ::ffff:192.0.2.1) as IPv4. Grouping by /64 would give
+  // them all one key.
   const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address)?.[1];
   if (mapped !== undefined) return mapped;
   const [head = "", tail = ""] = address.toLowerCase().split("::", 2);
@@ -122,13 +130,16 @@ export function sourceKey(address: string): string {
     .join(":")}::/64`;
 }
 
-/** RFC 6749 §2.3.1 のとおり、Basic 認証の ID と Secret を form-urlencode してからつなぐ。 */
+/** Form-URL-encode the Basic auth ID and secret before joining them per RFC 6749 section 2.3.1. */
 function basic(clientID: string, clientSecret: string): string {
   const encode = (value: string) => encodeURIComponent(value).replaceAll("%20", "+");
   return `Basic ${btoa(`${encode(clientID)}:${encode(clientSecret)}`)}`;
 }
 
-/** `/connect` と `GET /oauth/callback`。X でログインした本人に、そのアカウントの接続コードを渡す (ADR-0008 の段 3)。 */
+/**
+ * /connect and GET /oauth/callback issue a pairing code for the authenticated X account (ADR-0008,
+ * step 3).
+ */
 export async function handleConnect(
   request: Request,
   env: Env,
@@ -139,12 +150,12 @@ export async function handleConnect(
   if (!setup || !store) return text(404, "Not Found");
   const url = new URL(request.url);
   if (request.method !== "GET") return text(405, "Method Not Allowed");
-  // 認証のない入口なので、接続元ごとに回数を絞る。絞らないと、持ち主の X アプリへのトークンの要求を外から繰り返させられる。
-  // 上限を超えたら、X へは何も求めず、ログインも始めない (書き込まない)。始めたアプリが分かれば、そのアプリへ戻す。
-  // X から戻ったときは、始めたアプリを知るために、上限を超えていてもログインを読む (読み出しは絞らない)。
+  // Rate-limit these public endpoints by source to prevent repeated token requests to the owner's X
+  // app. Once limited, skip X requests and login writes. Still read the callback's login state so
+  // we can return to the initiating app if known.
   const source = sourceKey(request.headers.get("CF-Connecting-IP") ?? "unknown");
   const limited = !(await setup.limiter.limit({ key: `connect:${source}` })).success;
-  // `/setup` で用意した Webhook の ID は Durable Object から読むので、回数を数えた後に読む。
+  // Apply the rate limit before reading the webhook ID saved by /setup in the Durable Object.
   const config = await connectConfig(env, store);
   if (!config) return text(404, "Not Found");
   if (url.pathname === "/connect") return start(request, url, config, store, limited);
@@ -164,11 +175,16 @@ const StartQuery = z.strictObject({
   types: z.string().max(100),
   app_state: z.string().regex(Random),
   management_hash: z.string().regex(/^[a-f0-9]{64}$/),
-  /** 接続の後、続けて DM 通知の本文の設定にこのログインの許可を使う。DM を選んだときだけ受ける。 */
+  /**
+   * Reuse the login grant for DM preview setup immediately after pairing. Only valid when the user
+   * selects DMs.
+   */
   dm_preview: z.literal("1").optional(),
 });
 
-/** アプリが `/connect` に付けた引数を読む。読めなければ、断ったわけを返す (始めたアプリが分かれば、そのアプリへ)。 */
+/**
+ * Parse the app's /connect parameters. Return validation errors to the initiating app if known.
+ */
 function readStart(
   params: URLSearchParams,
   config: ConnectConfig,
@@ -177,7 +193,8 @@ function readStart(
   if (limited)
     return { ok: false, response: refuse(params, 429, "Too Many Requests", "rate_limited") };
   const parsed = StartQuery.safeParse(Object.fromEntries(params));
-  // 引数が合わないのは、アプリと Worker の版の違い (Worker の知らない種類など) のことが多い。
+  // Invalid parameters often indicate incompatible app and Worker versions, e.g. an unknown event
+  // type.
   const types = parsed.success
     ? NotificationTypes.min(1).safeParse(parsed.data.types.split(","))
     : undefined;
@@ -188,8 +205,8 @@ function readStart(
   )
     return { ok: false, response: refuse(params, 400, "Bad Request", "invalid_request") };
   const { x_user_id, app_state, management_hash } = parsed.data;
-  // 本当の守りは、ログインの後に本人の ID を確かめること (connect)。ここで断るのは、許可していない X アカウントに
-  // 持ち主の X アプリの同意画面を出さないため。どの ID が許可されているかは、応答の違いから外に分かる。
+  // Verify the actual user ID after login in connect. This early check keeps disallowed X accounts
+  // off the owner's consent screen. The response difference reveals which IDs are allowed.
   if (!config.allowed.has(x_user_id))
     return { ok: false, response: toApp({ state: app_state, error: "not_allowed" }) };
   return {
@@ -205,18 +222,18 @@ function readStart(
 }
 
 /**
- * アプリがブラウザを開く最初の要求に付ける、管理キーの見出し (ASWebAuthenticationSession の追加の見出し)。
- * `/connect` の URL は誰でも作れるが、この見出しは、管理キーを持つアプリにしか付けられない。
+ * ASWebAuthenticationSession includes the management key header on the first browser request.
+ * Anyone can build a /connect URL, but only an app with the key can supply this header.
  */
 export const managementKeyHeader = "X-Tweetbox-Management-Key";
 
 /**
- * `GET /connect`。ログインを始めて、すぐ X へ送る。
+ * GET /connect starts login and redirects directly to X.
  *
- * 確かめのページは出さない (ADR-0008)。他人の管理キーのハッシュを入れた URL を開かされて X で許可すると、端末に
- * `tweetbox-worker` の戻り先を奪うアプリがあれば、他人がルートを足せる余地が残る (#51、オーナーが受け入れた)。
- * DM 通知の本文の設定に許可を使う (`dm_preview`) のは、管理キーの見出しが合うときだけにする。合わない URL で許可を持つと、
- * 同じ 1 回の許可で DM の鍵の材料まで他人に渡るため。
+ * Skip the confirmation page (ADR-0008). If someone authorizes a URL with another person's
+ * management key hash and an app intercepts the tweetbox-worker callback, the other person could
+ * add a route (#51, risk accepted by the owner). Require a matching management key header for
+ * dm_preview to prevent that same consent from exposing DM key material.
  */
 async function start(
   request: Request,
@@ -277,17 +294,20 @@ async function finish(
   deps: RelayDeps,
   limited: boolean,
 ): Promise<Response> {
-  // ログインを始めたブラウザだと分かるまでは、アプリへ戻さない。上限を超えていたら、文字のページも 429 にする。
+  // Only redirect to the app after verifying the initiating browser. Use 429 for text pages too
+  // when rate-limited.
   const reject = (message: string) =>
     limited ? text(429, "Too Many Requests") : text(400, message);
   const state = url.searchParams.get("state") ?? "";
   if (!Random.test(state)) return reject("Bad Request");
-  // 上限を超えていても、ログインは読む (始めたアプリへ戻すため)。X へは何も求めない。
+  // Read the login even when rate-limited so we can redirect to the initiating app. Skip requests
+  // to X.
   const { login, expired } = await store.takeLogin(state);
   if (!login) return reject("Start again from Tweetbox.");
   try {
-    // ログインを始めたブラウザでなければ断る (RFC 6749 §10.12)。他人が始めたログインの URL を開かされて同意しても、
-    // 購読もコードも作らない。この応答はアプリへ戻さない (始めたアプリではないため)。期限切れを戻すのも、この後にする。
+    // Reject callbacks from other browsers (RFC 6749 section 10.12). Following another person's
+    // login URL and granting consent must create neither subscriptions nor a code. Skip the app
+    // redirect and only report expiry after this check.
     const browser = cookieValue(request, browserCookie);
     if (browser === undefined || (await hex(browser)) !== login.browserHash)
       return reject("Start again from Tweetbox.");
@@ -296,7 +316,8 @@ async function finish(
     const code = url.searchParams.get("code") ?? "";
     if (url.searchParams.has("error") || code.length === 0 || code.length > 512)
       return fail("denied");
-    // X の認可コードは使い切りで、すぐに切れる。後で同じ戻り先を開き直せないので、ここで終えて初めからやり直してもらう。
+    // X authorization codes expire quickly and work only once. End this attempt and ask the user to
+    // start over.
     if (limited) return fail("rate_limited");
     try {
       return await connect(code, state, login, config, store, deps, fail);
@@ -304,15 +325,16 @@ async function finish(
       return fail("unavailable");
     }
   } finally {
-    // 使い切りのログインを消し、処理中の印も外して、片付けで購読を消せるようにする (コードを出したら、有効なコードが購読を守る)。
+    // Consume the login and clear the in-progress marker so cleanup can delete subscriptions. A
+    // valid pairing code protects subscriptions once issued.
     await store.finishLogin(state).catch(() => undefined);
   }
 }
 
 /**
- * 認可コードをトークンに換え、ログインした本人の X ユーザー ID を読む。求めた scope がそろわなければ undefined。
- * 認可コードは 30 秒で切れるので、戻ってきたらすぐに換える。
- * 使った後にトークンを取り消さない: 取り消すと本人の認可で作った購読も消えるかを、確かめられていないため (トークンは 2 時間で切れる)。
+ * Exchange the authorization code immediately because it expires after 30 seconds. Read the
+ * authenticated X user ID. Return undefined for missing scopes. Let the token expire after two
+ * hours because revoking it might also remove subscriptions created with the user's grant.
  */
 export async function identify(
   code: string,
@@ -398,10 +420,11 @@ async function connect(
   if (!identified || identified.refreshToken === undefined || identified.expiresAt === undefined)
     return fail("unavailable");
   const { accessToken, userID } = identified;
-  // アプリで選んでいたアカウントと違う X アカウントでログインしたら、つながない (通知が別のアカウントに届く)。
+  // Reject a login under a different X account to prevent misdirected notifications.
   if (userID !== login.recipient || !config.allowed.has(userID)) return fail("wrong_account");
-  // 処理中の印は、本人を確かめた後に付ける (前に付けると、誰でも戻り先を開くだけで片付けを止められる)。
-  // 片付けがこのアカウントの購読を消している間や、同じアカウントのほかの接続が処理中の間は、少し待ってからやり直してもらう。
+  // Only mark a connection in progress after identity verification. Otherwise anyone could block
+  // cleanup by opening the callback. Ask the user to retry if cleanup or another connection is
+  // already in progress for this account.
   if (!(await store.startProcessing(state, Date.now() + processingLease))) return fail("busy");
 
   if (
@@ -428,15 +451,16 @@ async function connect(
     }))
   )
     return fail("subscription_failed");
-  // コードは、ログインを始めたアプリの管理キーでしか使えない。選んだ種類は、つないだルートの初めの種類になる。
+  // Bind the code to the initiating app's management key and initialize the route with the selected
+  // event types.
   const issued = await issuePairingCode(store, login.recipient, {
     managementHash: login.managementHash,
     eventTypes: login.eventTypes,
   });
   if (!issued) return fail("busy");
-  // DM の本文の設定も選んでいたら、このログインの読み取りトークンを、続けて始める本文の設定のために少しだけ持つ。
-  // 本文の設定に要る scope は、DM を選んだ接続の scope に含まれる (含まなければ持たない)。
-  // 置けなくても接続は終わっている。アプリはブラウザでのログインに戻る。
+  // If the user requested DM previews and the grant includes all required scopes, briefly retain
+  // the read token for setup. Pairing has already succeeded if storage fails, so the app can fall
+  // back to browser login.
   const granted = new Set(scopesFor(login.eventTypes));
   if (login.dmPreview && dmPreviewScopes.every((scope) => granted.has(scope)))
     await store

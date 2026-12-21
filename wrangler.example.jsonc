@@ -1,32 +1,36 @@
-// 利用者の Worker の基本の設定 (型、試験、build の正本)。端末の接続 (Durable Object) は含まないので、配置には使わない。
-// 自分で配置するときは、端末の接続も含む `wrangler.jsonc` を `wrangler.local.jsonc` に写して使う (README)。
-// 秘密 (RELAY_TOKEN、MOCK_WEBHOOK_SECRET) は、ここに書かず、`wrangler secret put` で置く。
+// Base configuration for types, tests, and builds. It omits the Durable Object for device pairing.
+// For deployment, copy wrangler.jsonc to wrangler.local.jsonc (see README). Set secrets such as
+// RELAY_TOKEN and MOCK_WEBHOOK_SECRET with `wrangler secret put`. Never put them here.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // 自分の Worker の名前 (自分の Cloudflare のアカウントの中で決める)。
+  // Choose a Worker name in your Cloudflare account.
   "name": "notification-worker",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-29",
   "compatibility_flags": ["global_fetch_strictly_public"],
-  // Wrangler の利用状況を Cloudflare に送らない。
+  // Disable Wrangler usage reporting to Cloudflare.
   "send_metrics": false,
-  // 版ごとの URL (Version URL) を作らない。試すために模擬の入口を有効にした版が、版の URL で開いたまま残らないように。
-  // デプロイのとき、wrangler が「Preview URLs も有効にしては」と警告するが、無視してよい。
+  // Disable version URLs so test deployments cannot leave the mock endpoint publicly accessible.
+  // You can ignore Wrangler's suggestion to enable preview URLs during deployment.
   "preview_urls": false,
   "vars": {
-    // 運営の通知の中継 API の URL (https、パスなし)。端末を登録した中継と同じにする (本番は https://notification-service-production.zunda-dev.workers.dev)。
+    // Use the relay where the device registered (HTTPS, no path). The production relay is
+    // https://notification-service-production.zunda-dev.workers.dev.
     "RELAY_URL": "https://relay.example.invalid",
-    // 模擬のイベントの入口 (POST /webhooks/mock)。試すときだけ "true" にし、MOCK_WEBHOOK_SECRET を置く。
+    // For POST /webhooks/mock, use "true" only for testing and set MOCK_WEBHOOK_SECRET.
     "ENABLE_MOCK_EVENTS": "false",
-    // X の Webhook の入口 (POST /webhooks/x)。実際の接続と費用の承認を得て設定するまで "false" のまま。
+    // Keep POST /webhooks/x disabled until setup is complete and the owner approves the live
+    // connection and costs.
     "ENABLE_X_ACTIVITY": "false",
-    // X でログインして接続する (ADR-0008 の段 3) ときの、自分の X アプリの OAuth 2.0 の Client ID。空なら /connect を出さない。
+    // OAuth 2.0 client ID of your X app for X login (ADR-0008, step 3). An empty ID disables
+    // /connect.
     "X_OAUTH2_CLIENT_ID": "",
-    // X でログインして接続してよい X ユーザーの数値 ID。カンマ区切り。
+    // Comma-separated numeric X user IDs allowed to connect via X login.
     "ALLOWED_X_USER_IDS": ""
-    // 任意の変数は置かない (ボタンの配置の画面がどれも必須の欄にするため。#59)。要るときに足す:
-    // X_USER_ID: 手で配送先を設定するときの、OAuth 認可した本人の X ユーザー ID。
-    // X_WEBHOOK_ID: 接続のときに作る購読を付ける Webhook の ID。なければ、`/setup` で用意した Webhook を使う。
+    // Omit optional variables because the deployment form requires every field (#59). Add them as
+    // needed.
+    // X_USER_ID: ID of the X user who granted OAuth access for a manually configured destination.
+    // X_WEBHOOK_ID: Webhook for new subscriptions. Defaults to the webhook registered via /setup.
   },
   "queues": {
     "producers": [{ "binding": "X_EVENTS", "queue": "notification-x-events" }],
