@@ -1,10 +1,10 @@
-// 模擬の Webhook の署名 (ADR-0001)。X の Webhook の確かめ (X-001) と同じく、生の本文を解析する前に確かめる。
-// 署名は `sha256=<16 進数>` で、鍵は MOCK_WEBHOOK_SECRET、対象は `<時刻 (UNIX 秒)>.<生の本文>`。
+// Verify mock webhooks before parsing the raw body, as for X webhooks (ADR-0001, X-001). Compute
+// `sha256=<hex>` over `<Unix seconds>.<raw body>` using MOCK_WEBHOOK_SECRET.
 
-/** 署名の時刻と、受け取った時刻のずれとして許す幅。これを越える署名は、やり直し (リプレイ) として拒む。 */
+/** Allowed skew between signing and receipt. Reject signatures outside this window as replays. */
 export const SIGNATURE_TOLERANCE_SECONDS = 5 * 60;
 
-/** 署名の鍵の長さの下限。短い鍵は総当たりで探せるので、鍵の設定の誤りとして扱う。 */
+/** Treat short signing keys as configuration errors because they are easier to guess. */
 export const MIN_SECRET_LENGTH = 32;
 
 export async function verifyMockSignature(input: {
@@ -34,6 +34,6 @@ export async function verifyMockSignature(input: {
   const signed = new Uint8Array(prefix.length + input.body.length);
   signed.set(prefix);
   signed.set(input.body, prefix.length);
-  // HMAC は crypto.subtle.verify で比べる (かかる時間で、正しい値を探られないため)。
+  // Use crypto.subtle.verify to avoid leaking the expected HMAC through comparison timing.
   return crypto.subtle.verify("HMAC", key, mac, signed);
 }

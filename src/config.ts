@@ -3,9 +3,9 @@ import { DmPreviewKey } from "./dm-preview";
 import { X_NOTIFICATION_TYPES } from "./normalize";
 import { XUserID } from "./x-activity";
 
-// Worker の設定 (vars と秘密) を読む。値の誤りは、値を出さずに名前だけで知らせる。
+// Read Worker variables and secrets. Report invalid settings by name only.
 
-/** 設定の誤り。`setting` は設定の名前 (値は入れない)。 */
+/** Configuration error. `setting` holds only the name. Never include the value. */
 export class ConfigError extends Error {
   override name = "ConfigError";
   constructor(readonly setting: string) {
@@ -14,7 +14,7 @@ export class ConfigError extends Error {
 }
 
 export type RelayConfig = {
-  /** 中継の API の受け付けの入口 (`<RELAY_URL>/v1/notifications`)。 */
+  /** Relay endpoint (`<RELAY_URL>/v1/notifications`). */
   endpoint: URL;
   token: string;
 };
@@ -51,8 +51,8 @@ export type XRelayTarget = {
 
 declare global {
   interface Env {
-    // 任意の秘密と変数。Deploy to Cloudflare のボタンは .dev.vars.example の秘密と wrangler.jsonc の vars をどれも必須の
-    // 欄にするので、そこには並べない (#59)。
+    // Keep optional secrets and variables out of .dev.vars.example and wrangler.jsonc because
+    // Deploy to Cloudflare requires every listed field (#59).
     RELAY_TOKEN?: string;
     X_USER_ID?: string;
     MOCK_WEBHOOK_SECRET?: string;
@@ -61,14 +61,17 @@ declare global {
     X_NOTIFICATION_TYPES?: string;
     ENABLE_X_NOTIFICATION_PREVIEW?: string;
     ENABLE_X_POST_PREVIEW_LOOKUP?: string;
-    /** この時刻 (Unix epoch のミリ秒) 以前に起きた X のイベントを捨てる。運営の本番の Worker が、リポジトリの外の設定で使う。 */
+    /**
+     * Drop X events at or before this Unix timestamp in milliseconds. The operator sets this
+     * outside the repository for the production Worker.
+     */
     X_EVENT_NOT_BEFORE?: string;
   }
 }
 
 /**
- * 中継の API の URL と資格情報を読む。URL は https で、資格情報、パス、クエリを含まないものだけを受ける。
- * 要求ごとに外から URL を変えさせない (送り先は、利用者が置いた設定だけで決める)。
+ * Read the relay URL and credentials. Require HTTPS and reject URLs with credentials, paths, or
+ * queries. Only the user's configuration can select the destination. Requests cannot override it.
  */
 export function relayConfig(env: Env): RelayConfig {
   const endpoint = relayEndpoint(env.RELAY_URL);
@@ -77,7 +80,7 @@ export function relayConfig(env: Env): RelayConfig {
   return { endpoint, token };
 }
 
-/** 置いていない値。空の文字 (手で空の値を置いたとき) も、置いていないものとして扱う。 */
+/** Treat manually entered empty strings as unset. */
 function unset(value: string | undefined): value is undefined | "" {
   return value === undefined || value === "";
 }
@@ -152,8 +155,8 @@ function xRelayRouteEntries(value: string) {
 }
 
 /**
- * 手動の配送先に書かれた DM プレビューの鍵を、重なりを除く前の値で返す。
- * `xRelayTargets` は重なった鍵を外して返すので、ペアリングの鍵との重なりはこちらで数える。
+ * Return DM preview keys from manual destinations before removing duplicates. `xRelayTargets`
+ * filters out repeated keys, so use these values when checking for collisions with paired devices.
  */
 export function manualDmPreviewKeys(env: Env): string[] {
   if (unset(env.X_RELAY_ROUTES)) return [];
@@ -182,7 +185,7 @@ export function relayEndpoint(origin: string | undefined): URL {
   return new URL("/v1/notifications", base);
 }
 
-/** "true" のときだけ有効 (書き間違いで有効にならないよう、ほかの値はすべて無効)。 */
+/** Only the exact value "true" enables the feature. Typos must leave it disabled. */
 export function isEnabled(value: string | undefined): boolean {
   return value === "true";
 }

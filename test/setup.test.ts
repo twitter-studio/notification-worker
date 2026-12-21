@@ -14,18 +14,21 @@ const webhookURL = `${origin}/webhooks/x`;
 type Call = { method: string; path: string; authorization: string | null; body: string };
 type Hook = { id: string; url: string; valid: boolean };
 
-/** X の API の偽物。本人のトークンと App-only の Bearer の使い分けも確かめられるよう、呼ばれた要求を残す。 */
+/**
+ * Record calls to the fake X API to verify which requests use the user token or app-only bearer
+ * token.
+ */
 function fakeX(
   options: {
     me?: string;
     hooks?: Hook[];
-    /** 登録の失敗の答え (状態コードと本文)。 */
+    /** Status and body for a failed registration. */
     createError?: { status: number; body: unknown };
-    /** 登録の 200 の答えの本文を、この値にする (読めない答え)。 */
+    /** Override the body of a 200 response to simulate an unreadable registration result. */
     createReply?: unknown;
-    /** 確かめ (PUT) の後の valid。 */
+    /** Value of valid after verification (PUT). */
     revalidate?: boolean;
-    /** 確かめ (PUT) の失敗の答え (状態コードと本文)。 */
+    /** Status and body for a failed verification (PUT). */
     revalidateError?: { status: number; body: unknown };
     listStatus?: number;
   } = {},
@@ -131,7 +134,7 @@ function cookieOf(response: Response, name: string): string {
   );
 }
 
-/** `/setup` を開いてログインのボタンを押し、X の認可の URL と、ブラウザの Cookie を受け取る。 */
+/** Open /setup and press the login button to get the X authorization URL and browser cookie. */
 async function startSetup(env: Env, x: ReturnType<typeof fakeX>) {
   const opened = await handle(new Request(`${origin}/setup`), env, x.deps);
   const confirm = /name="confirm" value="([^"]+)"/.exec(await opened.text())?.[1] ?? "";
@@ -175,7 +178,7 @@ async function completeSetup(env: Env, x: ReturnType<typeof fakeX>) {
 }
 
 describe("/setup", () => {
-  test("設定が欠けていれば、入口があることも見せない", async () => {
+  test("hides the endpoint when configuration is incomplete", async () => {
     const x = fakeX();
     for (const env of [
       setupEnv({ X_APP_BEARER_TOKEN: "" }),
@@ -194,7 +197,7 @@ describe("/setup", () => {
     }
   });
 
-  test("開いただけでは X へ送らず、ログインのボタンと、枠の中に出さない指定を返す", async () => {
+  test("opening setup shows the login button and blocks framing without redirecting to X", async () => {
     const x = fakeX();
     const response = await handle(
       new Request(`${origin}/setup`, { headers: { "Accept-Language": "ja" } }),
@@ -209,11 +212,11 @@ describe("/setup", () => {
     );
     const body = await response.text();
     expect(body).toContain('<form method="post" action="/setup">');
-    expect(body).toContain("Twitterでログイン");
+    expect(body).toContain("Log In with Twitter");
     expect(x.calls).toEqual([]);
   });
 
-  test("ボタンを押すと、本人の ID を読む scope だけで X のログインへ送る", async () => {
+  test("the button starts login at X with only the scopes needed to read the user ID", async () => {
     const x = fakeX();
     const { started, authorize, cookie } = await startSetup(setupEnv(), x);
     expect(started.status).toBe(303);
@@ -225,7 +228,7 @@ describe("/setup", () => {
     expect(started.headers.getSetCookie().join("\n")).toContain("SameSite=Lax");
   });
 
-  test("ほかのサイトから送らせたフォームと、確かめの値の合わないフォームは断る", async () => {
+  test("rejects cross-site forms and mismatched confirmation values", async () => {
     const x = fakeX();
     const env = setupEnv();
     const opened = await handle(new Request(`${origin}/setup`), env, x.deps);
@@ -250,7 +253,7 @@ describe("/setup", () => {
     }
   });
 
-  test("回数の上限を超えたら、ログインを始めない", async () => {
+  test("does not start login after reaching the rate limit", async () => {
     const x = fakeX();
     const keys: string[] = [];
     const env = setupEnv({
@@ -267,7 +270,7 @@ describe("/setup", () => {
     expect(keys).toEqual(["setup:unknown"]);
   });
 
-  test("Webhook がなければ登録し、ID を保存して、接続を使えるようにする", async () => {
+  test("registers a missing webhook and saves its ID to enable connections", async () => {
     const x = fakeX();
     const env = setupEnv();
     const before = await handle(new Request(`${origin}/v1/pairing`), env, x.deps);
@@ -286,7 +289,8 @@ describe("/setup", () => {
     expect(body).toContain(webhookURL);
     expect(body).toContain("Registered now");
     expect(await storedWebhook(env)).toBe("5550001");
-    // 本人のトークンは本人の確かめにだけ使い、Webhook は App-only の Bearer で扱う。
+    // Only identity verification uses the user token. Webhook operations use the app-only bearer
+    // token.
     expect(x.calls.map(({ method, path, authorization }) => [method, path, authorization])).toEqual(
       [
         ["POST", "/2/oauth2/token", expect.stringMatching(/^Basic /)],
@@ -307,7 +311,7 @@ describe("/setup", () => {
     });
   });
 
-  test("登録済みの Webhook は作り直さず、X に確かめ直させる", async () => {
+  test("asks X to reverify an existing webhook without recreating it", async () => {
     const x = fakeX({ hooks: [{ id: "777", url: webhookURL, valid: false }] });
     const env = setupEnv();
     const response = await completeSetup(env, x);
@@ -320,7 +324,7 @@ describe("/setup", () => {
     expect(x.calls.at(-1)?.path).toBe("/2/webhooks/777");
   });
 
-  test("X が確かめられなければ、そう出し、ID は保存しない (購読を作れるようにしない)", async () => {
+  test("reports failed verification and leaves the webhook ID unset to prevent subscriptions", async () => {
     for (const options of [
       { revalidate: false },
       { revalidateError: { status: 400, body: { errors: [{ message: "CrcValidationFailed" }] } } },
@@ -341,7 +345,7 @@ describe("/setup", () => {
     }
   });
 
-  test("確かめの結果が分からない失敗では、確かめられないとは出さず、やり直してもらう", async () => {
+  test("prompts for a retry when verification is inconclusive", async () => {
     for (const revalidateError of [
       { status: 503, body: {} },
       { status: 429, body: {} },
@@ -356,7 +360,7 @@ describe("/setup", () => {
     }
   });
 
-  test("X が URL を整えて保存していても、同じ Webhook として見つける", async () => {
+  test("recognizes the same webhook even if X normalized the URL", async () => {
     const x = fakeX({ hooks: [{ id: "777", url: "HTTPS://WORKER.TEST/webhooks/x", valid: true }] });
     const env = setupEnv();
     const response = await completeSetup(env, x);
@@ -367,7 +371,7 @@ describe("/setup", () => {
     );
   });
 
-  test("登録の答えが読めなければ、ID を保存しない", async () => {
+  test("does not store the ID if the registration response is unreadable", async () => {
     const x = fakeX({ createReply: {} });
     const env = setupEnv();
     const response = await completeSetup(env, x);
@@ -375,7 +379,7 @@ describe("/setup", () => {
     expect(await storedWebhook(env)).toBeUndefined();
   });
 
-  test("登録の失敗は、理由ごとの文言で出し、ほかの Webhook は上限と同じ URL のときだけ出す", async () => {
+  test("explains each registration failure and shows other webhooks only for limits and duplicate URLs", async () => {
     const other = { id: "888", url: "https://other.test/hook", valid: true };
     for (const [message, text, listed] of [
       ["CrcValidationFailed", "Check the client secret", false],
@@ -397,7 +401,7 @@ describe("/setup", () => {
     }
   });
 
-  test("Webhook の数が上限なら、開発者アプリのほかの Webhook を出し、ID は保存しない", async () => {
+  test("shows other webhooks on the developer app without saving an ID when the limit is reached", async () => {
     const x = fakeX({
       hooks: [{ id: "888", url: "https://other.test/hook?<b>", valid: true }],
       createError: {
@@ -415,7 +419,7 @@ describe("/setup", () => {
     expect(await storedWebhook(env)).toBeUndefined();
   });
 
-  test("許可していないアカウントでログインしたら、Webhook に触らない", async () => {
+  test("leaves webhooks untouched when the account is not allowed", async () => {
     const x = fakeX({ me: "222" });
     const env = setupEnv();
     const response = await completeSetup(env, x);
@@ -425,7 +429,7 @@ describe("/setup", () => {
     expect(await storedWebhook(env)).toBeUndefined();
   });
 
-  test("ログインを始めたブラウザでなければ、コードを換えずに断り、ログインは使い切る", async () => {
+  test("consumes a login from the wrong browser without exchanging the code", async () => {
     const x = fakeX();
     const env = setupEnv();
     const { authorize, cookie } = await startSetup(env, x);
@@ -433,16 +437,16 @@ describe("/setup", () => {
     const other = await callback(env, x, state, `__Host-tweetbox-setup=${"Z".repeat(43)}`);
     expect(other.status).toBe(400);
     expect(await other.text()).toContain("Start Again");
-    // 開いた人が進めているログインの Cookie は消さない。
+    // Preserve the cookie for this browser's own login.
     expect(other.headers.getSetCookie()).toEqual([]);
     expect(x.calls).toEqual([]);
-    // 同じ state はもう使えない (接続のログインとして扱い、見つからない)。
+    // The state is spent. Looking it up as a connection login also finds nothing.
     const again = await callback(env, x, state, cookie);
     expect(again.status).toBe(404);
     expect(x.calls).toEqual([]);
   });
 
-  test("取り消したログインと、期限の切れたログインでは、X に何も求めない", async () => {
+  test("makes no requests to X for cancelled or expired logins", async () => {
     const x = fakeX();
     const env = setupEnv();
     const denied = await startSetup(env, x);
@@ -479,7 +483,7 @@ describe("/setup", () => {
     expect(x.calls).toEqual([]);
   });
 
-  test("X_WEBHOOK_ID が別の Webhook を指していれば、接続ではそちらを使うことを出す", async () => {
+  test("explains that connections use X_WEBHOOK_ID if it refers to a different webhook", async () => {
     const x = fakeX();
     const env = setupEnv({ X_WEBHOOK_ID: "999" });
     const response = await completeSetup(env, x);
@@ -487,7 +491,7 @@ describe("/setup", () => {
     expect(await response.text()).toContain("X_WEBHOOK_ID is set to a different webhook");
   });
 
-  test("一覧を読めなければ、何も登録しない", async () => {
+  test("does not register a webhook if the list cannot be read", async () => {
     const x = fakeX({ listStatus: 503 });
     const env = setupEnv();
     const response = await completeSetup(env, x);
@@ -498,7 +502,7 @@ describe("/setup", () => {
     expect(await storedWebhook(env)).toBeUndefined();
   });
 
-  test("GET と POST のほかは受けず、フォームでない POST は断る", async () => {
+  test("accepts only GET and POST and requires form data for POST", async () => {
     const x = fakeX();
     const env = setupEnv();
     const put = await handle(new Request(`${origin}/setup`, { method: "PUT" }), env, x.deps);
@@ -521,7 +525,7 @@ describe("/setup", () => {
     expect(json.status).toBe(403);
   });
 
-  test("X から戻ったときも回数を数え、上限を超えたら X に何も求めない", async () => {
+  test("counts callbacks toward the rate limit and skips X requests once the limit is reached", async () => {
     const x = fakeX();
     let calls = 0;
     const env = setupEnv({
@@ -533,7 +537,7 @@ describe("/setup", () => {
     expect(x.calls).toEqual([]);
   });
 
-  test("結果のページは、日本語の端末では日本語で出す", async () => {
+  test("renders the result in English even when the browser requests Japanese", async () => {
     const x = fakeX();
     const env = setupEnv();
     const { authorize, cookie } = await startSetup(env, x);
@@ -546,13 +550,13 @@ describe("/setup", () => {
       x.deps,
     );
     const body = await response.text();
-    expect(body).toContain('<html lang="ja">');
-    expect(body).toContain("Webhookを用意しました");
-    expect(body).toContain("Tweetboxから接続できます。");
-    expect(body).toContain("今登録しました");
+    expect(body).toContain('<html lang="en">');
+    expect(body).toContain("Webhook Ready");
+    expect(body).toContain("You can now connect from Tweetbox.");
+    expect(body).toContain("Registered now");
   });
 
-  test("X_WEBHOOK_ID の形が正しくなければ、接続できないことを出す", async () => {
+  test("warns that an invalid X_WEBHOOK_ID blocks connections", async () => {
     const x = fakeX();
     const env = setupEnv({ X_WEBHOOK_ID: " 999" });
     const response = await completeSetup(env, x);
@@ -563,7 +567,7 @@ describe("/setup", () => {
     expect(body).not.toContain("You can now connect");
   });
 
-  test("Cookie のない戻りでも /setup のログインを使い切り、/setup のやり直しのページを出す", async () => {
+  test("consumes a setup login even without a callback cookie and offers a retry", async () => {
     const x = fakeX();
     const env = setupEnv();
     const { authorize, cookie } = await startSetup(env, x);
@@ -577,7 +581,7 @@ describe("/setup", () => {
     expect(x.calls).toEqual([]);
   });
 
-  test("登録の答えの URL が送ったものでなければ、ID を保存しない", async () => {
+  test("does not save the ID when the registration response returns a different URL", async () => {
     const x = fakeX({
       createReply: {
         data: { id: "5550002", url: "https://other.test/webhooks/x", valid: true, created_at: "" },
@@ -589,7 +593,7 @@ describe("/setup", () => {
     expect(await storedWebhook(env)).toBeUndefined();
   });
 
-  test("保存した Webhook を確かめ直して失敗したら、保存した ID を外して接続を止める", async () => {
+  test("clears a saved webhook ID and blocks connections if reverification fails", async () => {
     const env = setupEnv();
     const first = fakeX({ hooks: [{ id: "777", url: webhookURL, valid: true }] });
     expect((await completeSetup(env, first)).status).toBe(200);
@@ -610,21 +614,21 @@ describe("/setup", () => {
   });
 });
 
-describe("接続で使う Webhook の ID", () => {
+describe("webhook ID for connections", () => {
   async function save(env: Env, id: string) {
     const stub = env.PAIRING_ROUTES?.getByName("routes");
     if (!stub) throw new Error("Missing store");
     await runInDurableObject(stub, (_instance, state) => state.storage.kv.put("webhook_id", id));
   }
 
-  test("X_WEBHOOK_ID がなければ、/setup で保存した ID を使う", async () => {
+  test("uses the ID saved by /setup when X_WEBHOOK_ID is unset", async () => {
     const env = setupEnv();
     expect(await connectConfig(env, pairingStore(env))).toBeUndefined();
     await save(env, "5550001");
     expect((await connectConfig(env, pairingStore(env)))?.webhookID).toBe("5550001");
   });
 
-  test("X_WEBHOOK_ID を置いていれば、保存した ID より先に使い、形が正しくなければ使わない", async () => {
+  test("prioritizes X_WEBHOOK_ID over the saved ID and rejects invalid values", async () => {
     await save(setupEnv(), "5550001");
     expect(
       (await connectConfig(setupEnv({ X_WEBHOOK_ID: "999" }), pairingStore(setupEnv())))?.webhookID,

@@ -27,31 +27,31 @@
   "cloudflare": {
     "bindings": {
       "RELAY_URL": {
-        "description": "運営の通知の中継 API の URL (`https`、パスなし)。既定は本番の中継。Tweetbox が端末を登録した中継と違うと、通知は届かない。ほかの URL を入れると、端末の中継の資格情報がそこへ送られる。"
+        "description": "Notification relay API URL (HTTPS, no path). Defaults to the production relay. Use the relay where Tweetbox registered the device. A different URL will receive the device's relay credentials and notifications will fail."
       },
       "ENABLE_MOCK_EVENTS": {
-        "description": "模擬のイベントの入口。ふだんは `false`。試すときだけ `true` にし (引用符は付けない)、配置の後に秘密 `MOCK_WEBHOOK_SECRET` (32 文字以上の乱数) を置く。"
+        "description": "Mock event endpoint. Keep this set to `false` unless testing. To test, enter `true` without quotes and set `MOCK_WEBHOOK_SECRET` to a random string of at least 32 characters after deployment."
       },
       "ENABLE_X_ACTIVITY": {
-        "description": "X の Webhook の入口と、`/setup`、`/connect`。X の通知を受け取るなら `true` にする (引用符は付けない。X の購読は X の API のクレジットを使う)。"
+        "description": "X webhook endpoint, `/setup`, and `/connect`. To receive X notifications, enter `true` without quotes. X subscriptions consume X API credits."
       },
       "X_OAUTH2_CLIENT_ID": {
-        "description": "自分の X の開発者アプリの OAuth 2.0 の Client ID。秘密ではない値で、平文で残る。Client Secret はここに入れない。"
+        "description": "OAuth 2.0 client ID of your X developer app. This field is stored in plain text. Never enter the client secret here."
       },
       "ALLOWED_X_USER_IDS": {
-        "description": "`/setup` と Tweetbox からの接続を許す X ユーザーの数値 ID。カンマ区切り。"
+        "description": "Comma-separated numeric X user IDs allowed to use `/setup` and connect from Tweetbox."
       },
       "X_OAUTH2_CLIENT_SECRET": {
-        "description": "自分の X の開発者アプリの OAuth 2.0 の Client Secret。Webhook の確かめ (CRC) と署名にも使う。"
+        "description": "OAuth 2.0 client secret of your X developer app. Also used for webhook verification (CRC) and signatures."
       },
       "X_EVENT_ID_SECRET": {
-        "description": "重複を除く ID を作る、32 文字以上の乱数。作り方は README の「Deploy to Cloudflare のボタンで配置する」 (画面に出さずに作る)。ほかの秘密と同じ値にしない。"
+        "description": "Random string of at least 32 characters for generating deduplication IDs. Generate a unique value without displaying it, as described in the README's Deploy to Cloudflare instructions."
       },
       "X_APP_BEARER_TOKEN": {
-        "description": "同じ X の開発者アプリの App-only の Bearer Token。Webhook の登録と、購読の一覧と削除に使う。"
+        "description": "App-only bearer token from the same X developer app. Used to register webhooks and list and delete subscriptions."
       },
       "PAIRING_ADMIN_TOKEN": {
-        "description": "Worker にだけ置く管理用のトークン (Tweetbox には入れない)。`tpa_` に、32 バイトの乱数を Base64URL にした 43 文字を続ける。作り方は README の「Deploy to Cloudflare のボタンで配置する」。Tweetbox からの接続と `/setup` に要る。接続の一覧と解除にも使うので、安全な所に保存する。"
+        "description": "Admin token for the Worker only. Do not enter it in Tweetbox. Append 32 random bytes encoded as 43 Base64URL characters to `tpa_`. See the README's Deploy to Cloudflare instructions. Required for connections from Tweetbox and `/setup`. Store it securely to list and revoke connections later."
       }
     }
   }

@@ -96,7 +96,8 @@ async function targetForJob(env: Env, job: XJob): Promise<XRelayTarget | undefin
   let match: XRelayTarget | undefined;
   for (const target of await deliveryTargets(env)) {
     if (routeID !== undefined && target.routeID !== routeID) continue;
-    // 旧形式の job も、本人・送り先・資格情報が揃う既存の配送先だけに引き継ぐ。
+    // Deliver legacy jobs only through existing destinations matching the account, route, and
+    // credential.
     if ((await relayBinding(target.config, target.recipient, routeID)) !== job.relay_binding)
       continue;
     if (match !== undefined) return undefined;
@@ -147,9 +148,10 @@ export async function handleXQueue(
       };
       const outcome = await sendToRelay(target.config, event, deps);
       recordObservation({ kind: "delivery", type: parsed.data.event.type, outcome: outcome.kind });
-      // 中継が資格情報を断った (401) ときは、やり直しても通らないので捨てる (notification-service の ADR-0007)。やり直すと、
-      // 認証の通らない要求を中継へ繰り返し送る。利用者は delivery の記録 (unauthorized) で気づき、中継の資格情報を入れ替える。
-      // 403 は捨てない: 中継は返さず、Cloudflare の edge の保護から一時的に来ることがある。
+      // Drop jobs on relay 401s because retries would only repeat failed authentication
+      // (notification-service ADR-0007). The unauthorized delivery log tells users to rotate relay
+      // credentials. Retry 403s because Cloudflare edge protection can return them temporarily,
+      // while the relay never does.
       if (
         outcome.kind === "accepted" ||
         outcome.kind === "duplicate" ||

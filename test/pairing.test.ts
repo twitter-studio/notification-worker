@@ -75,7 +75,7 @@ test("pairs only the selected account once, tests its relay, and removes just th
   );
 
   expect((await call("/routes", manager, {})).status).toBe(401);
-  // 持ち主の一覧には、接続コードでつないだ (X のログインではない) ことと、つないだ時刻も出る。
+  // The admin list shows when the device paired and that it used a pairing code without X login.
   expect(await (await call("/routes", admin, {})).json()).toEqual({
     routes: [
       {
@@ -162,7 +162,7 @@ test("a fresh Worker can have no manual routes when pairing is enabled", async (
   await expect(deliveryTargets(env)).rejects.toThrow();
 });
 
-test("手で置いた空の値は、手動の配送先がないものとして扱う", async () => {
+test("treats manually configured empty values as missing destinations", async () => {
   const env = testEnv({
     PAIRING_ADMIN_TOKEN: admin,
     X_USER_ID: "",
@@ -214,7 +214,8 @@ test("a paired route's owner can read and change its types, DM preview key, and 
   onTestFinished(() =>
     call("/disconnect", otherManager, { route_id: otherRoute }).then(() => undefined),
   );
-  // 空の X_RELAY_ROUTES は、置いていないものとして扱い、つないだ端末にも届ける。
+  // An empty X_RELAY_ROUTES behaves like an unset variable and still allows delivery to paired
+  // devices.
   expect(
     (await deliveryTargets({ ...env, X_RELAY_ROUTES: "" })).some(
       (item) => item.routeID === route_id,
@@ -416,7 +417,7 @@ test("settings writes are limited per route, but reads, unchanged writes, and na
   const settings = (body: Record<string, unknown>) =>
     call("/settings", limitManager, { route_id, ...body });
 
-  // 種類を入れ替える書き換えは、減らすだけの変更ではないので数える。
+  // Swapping event types counts as an update because it enables a new type.
   for (let index = 0; index < 30; index += 1) {
     const event_types = index % 2 === 0 ? ["like"] : ["reply"];
     expect((await settings({ event_types })).status).toBe(200);

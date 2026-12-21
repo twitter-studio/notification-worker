@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-// 模擬のイベントを、中継の API のイベント (notification-service の ADR-0009) にそろえる。
-// 模擬の形は、このリポジトリで決めた試すための形 (ADR-0001)。X のイベントの形は、X の連携 (X-001) で決める。
+// Normalize mock events (ADR-0001) to the relay API format (notification-service ADR-0009). The X
+// integration defines real event formats separately (X-001).
 
-/** 中継の API が受けるイベントの種類 (notification-service の ADR-0009 と同じ)。 */
+/** Event types accepted by the relay API (notification-service ADR-0009). */
 export const EVENT_TYPES = ["mention", "reply", "quote", "retweet", "like", "follow"] as const;
 export const X_NOTIFICATION_TYPES = [...EVENT_TYPES, "dm"] as const;
 
@@ -18,15 +18,18 @@ export type RelayEvent = {
   occurred_at: string;
 };
 
-/** 中継の API は、イベントの時刻から 7 日より古いものを拒む。送り手は、イベントの時刻から 1 日以内に送り終える。 */
+/**
+ * The relay rejects events older than seven days. Senders must finish delivery within one day of
+ * the event.
+ */
 export const MAX_EVENT_AGE_MS = 24 * 60 * 60 * 1000;
 
-/** 送り手とイベントの時計のずれとして許す幅 (中継の API と同じ)。 */
+/** Allowed clock skew between the sender and the event, matching the relay. */
 export const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /**
- * 1 回の Webhook で受けるイベントの数の上限。送り直しを含めて外へ送る回数は、別に数えて上限で止める (relay.ts の
- * MAX_SUBREQUESTS)。つながらないときにどのイベントも送り直すと、20 件で最大 60 回になるため。
+ * Limit events per webhook. Retries could turn 20 events into 60 outbound requests during an
+ * outage, so cap all attempts separately with MAX_SUBREQUESTS in relay.ts.
  */
 export const MAX_EVENTS_PER_WEBHOOK = 20;
 
@@ -37,7 +40,7 @@ const MockEventSchema = z.strictObject({
     .string()
     .regex(/^[1-9][0-9]{0,18}$/)
     .optional(),
-  // 時差の付いた形も受け、送るときに UTC にそろえる。
+  // Accept explicit offsets and convert timestamps to UTC for delivery.
   created_at: z.iso.datetime({ offset: true }),
 });
 
@@ -48,9 +51,8 @@ export const MockWebhookSchema = z.strictObject({
 export type MockWebhook = z.infer<typeof MockWebhookSchema>;
 
 /**
- * 模擬のイベントを中継の API のイベントにする。古すぎるもの (イベントの時刻から 1 日を過ぎたもの) と、先の時刻のものは送らない
- * (中継の API がリプレイとして拒むものを送らない)。種類と post_id が合わないもの (follow に post_id がある、ほかの種類に
- * post_id がない) も送らない。
+ * Convert mock events to relay events. Skip events more than one day old or too far in the future
+ * to avoid replay rejections. Reject a follow with a post_id or any other type without one.
  */
 export function normalizeMockEvents(
   webhook: MockWebhook,
@@ -68,7 +70,7 @@ export function normalizeMockEvents(
       continue;
     }
     events.push({
-      // 模擬のイベントの ID は、X のイベントの ID とぶつからないよう、頭に印を付ける。
+      // Prefix mock IDs to avoid collisions with X event IDs.
       event_id: `mock:${event.id}`,
       type: event.kind,
       ...(event.post_id === undefined ? {} : { post_id: event.post_id }),

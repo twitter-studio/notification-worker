@@ -111,7 +111,7 @@ export async function recordQueueState(
         (oldest === undefined || oldest <= 0 || oldest > now),
     });
   } catch {
-    // SDK例外には構成や応答が含まれうるため、固定の分類だけを記録する。
+    // SDK exceptions may contain settings or responses. Log only predefined categories.
     recordObservation({ kind: "metrics_unavailable" });
   } finally {
     if (timer !== undefined) clearTimeout(timer);

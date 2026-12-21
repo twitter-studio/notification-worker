@@ -1,7 +1,7 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { configDefaults, defineConfig } from "vitest/config";
 
-// テストは Workers の実行環境 (workerd) で動かす。Node.js で動かすと、本番と違う API で通ってしまうため。
+// Run tests in workerd. Node.js could let tests pass using APIs unavailable in production.
 export default defineConfig({
   test: { exclude: [...configDefaults.exclude, "test/scripts/**"] },
   plugins: [
@@ -14,7 +14,7 @@ export default defineConfig({
           PAIRING_TEST_LIMITER: { namespace_id: "4693", simple: { limit: 10, period: 60 } },
         },
         bindings: {
-          // テストだけの値 (本物の秘密ではない)。
+          // Dummy values for tests only.
           RELAY_URL: "https://relay.test",
           RELAY_TOKEN: "tsr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
           MOCK_WEBHOOK_SECRET: "test-mock-webhook-secret-0123456789abcdef",

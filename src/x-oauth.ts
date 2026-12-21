@@ -53,7 +53,8 @@ function failedRefresh(status: number, body: unknown): Result {
   const error = OAuthError.safeParse(body).data;
   if (status === 400 && error?.error === "invalid_grant")
     return { kind: "reauthorize", status, reason: "invalid_grant" };
-  // X は無効なトークンにも invalid_request を返す。他の要求エラーで認可を捨てない (#112)。
+  // X can return invalid_request for invalid tokens too. Preserve grants on unrelated request
+  // errors (#112).
   if (
     status === 400 &&
     error?.error === "invalid_request" &&
@@ -84,7 +85,8 @@ export async function refreshAuthorization(grant: Authorization, env: Env): Prom
   const { status } = response;
   if (status !== 200) return failedRefresh(status, body);
   const parsed = Token.safeParse(body);
-  // 成功応答では旧refresh tokenが無効になりうるため、不正な応答の後に旧値を再使用しない。
+  // A successful response can invalidate the old refresh token. Never reuse it after a malformed
+  // response.
   if (!parsed.success) return { kind: "reauthorize", status, reason: "invalid_response" };
   const scopes = parsed.data.scope?.split(" ") ?? grant.scopes;
   if (!grant.scopes.every((scope) => scopes.includes(scope)))

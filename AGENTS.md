@@ -1,109 +1,109 @@
-# notification-worker — エージェントの規則
+# notification-worker agent guidelines
 
-この前半は、組織の共通の規則 (`twitter-studio/.github/AGENTS.md`、commit fde767c) の写し。後半の「このリポジトリ」が、このリポジトリ固有の規則。
+The first section copies the shared guidance from `twitter-studio/.github/AGENTS.md` at commit `11c3ff9`. [Repository guidelines](#repository-guidelines-for-notification-worker) follow the shared rules.
 
-この規則の正本は `twitter-studio/.github/AGENTS.md`。各リポジトリの `AGENTS.md` には、この規則の写しと、そのリポジトリ固有の規則と検証のコマンドを置く (下の「各リポジトリに写すもの」)。リンクだけで引き継いだとみなさない。リポジトリ固有の規則がこの規則と違うときは、リポジトリ固有の規則に、違う理由と一緒に書く。
+The source of truth is `twitter-studio/.github/AGENTS.md`. Copy the shared guidance into each repository's `AGENTS.md` alongside its own rules and verification commands. A link alone is insufficient. See [Files to copy into each repository](#files-to-copy-into-each-repository). If a repository needs a different rule, explain why alongside that rule.
 
-## 目的と構成
+## Repositories
 
-- `tweetbox`: iOS と macOS のアプリ。裏の WKWebView で x.com を動かし、取ったデータを UIKit と AppKit で出す (公式の X の API は使わない)。アプリ固有の規則は `tweetbox/AGENTS.md`。
-- `notification-service`: 運営の通知の中継 API (Hono / Cloudflare Workers / D1 / APNs)。
-- `notification-worker`: 利用者が自分の Cloudflare に置く Worker のひな形。X のイベントを中継の API へ送る。
-- `notification-docs`: ADR、設計書、セットアップと運用の手順書。
+- `tweetbox` is the iOS and macOS app. A background WKWebView reads data from x.com for native UIKit and AppKit views. The app does not use the official X API. See `tweetbox/AGENTS.md` for app-specific guidance.
+- `notification-service` hosts the notification relay API using Hono, Cloudflare Workers, D1, and APNs.
+- `notification-worker` is a template users deploy to their own Cloudflare accounts to forward X events to the relay.
+- `notification-docs` contains architecture decision records (ADRs), design documents, setup instructions, and operational runbooks.
 
-通知の仕組みの設計は `notification-docs/docs/design/` の設計書が正本。運営は X の API の資格情報を集めず、X の契約も持たない。
+The design documents in `notification-docs/docs/design/` define the notification architecture. The operator neither collects X API credentials nor maintains an X API contract.
 
-## 実装の流れ
+## Development workflow
 
-1. Issue の受け入れ条件、依存関係、関連する PR と ADR を読み、重なりと妨げを確かめる。
-2. 外部のサービス (Cloudflare、Apple の APNs、X、パッケージ) の振る舞いは、推測せず、今の公式の文書で確かめる。確かめられないものは、確かめていないと書く。
-3. 実装する。実装したら、別のコンテキストのレビュー担当 (エージェント) にレビューさせる。実装者が読み直すだけで済ませない。
-4. 認証、トークン、APNs、Webhook、個人情報に関わる変更は、セキュリティのレビューも別に受ける。
-5. 指摘はコードで確かめてから直す。採らない指摘は理由を残す。実際にビルドとテストを動かす。AI のレビューだけで合格にしない。
-6. 設計を変えたら、ADR、OpenAPI、手順書、Issue の依存関係も一緒に直す。
-7. PR に、変えたこと、実行したコマンドと結果、レビューの結果、届いていないゲート、残るリスクを書く。動かしていないチェックを通ったと書かない。
+1. Read the issue's acceptance criteria, dependencies, related PRs, and ADRs. Identify overlapping work and blockers.
+2. Check current official documentation for Cloudflare, APNs, X, packages, and other external dependencies. State what you could not verify.
+3. Implement the change and ask a separate agent with an independent context to review it. A self-review alone is insufficient.
+4. Get a separate security review for changes involving authentication, tokens, APNs, webhooks, or personal data.
+5. Check findings against the code before fixing them. Document why you declined any suggestion. Run the actual build and tests. An AI review alone cannot establish that the change passes.
+6. When the design changes, update the ADRs, OpenAPI document, runbooks, and issue dependencies together.
+7. Describe the changes, commands and results, reviews, outstanding checks, and residual risks in the PR. Never claim that an unexecuted check passed.
 
-## 記述の責務
+## What to document where
 
-- **コードには How**: 実装の方法を、コードの構造、名前、処理で表す。
-- **テストコードには What**: 期待する振る舞いと、保証する結果を書く。
-- **コミットログには Why**: 変更が要る理由と、解決する問題を書く。
-- **コードコメントには Why not**: ほかの案を採らない理由と、守る制約を書く。
+- **Code** shows how the implementation works through structure, names, and behavior.
+- **Tests** specify what behavior to expect and what the implementation guarantees.
+- **Commit messages** explain why the change is needed and which problem it solves.
+- **Code comments** explain why an alternative was rejected or which constraints must be preserved.
 
-## ワークアラウンドの追跡
+## Workarounds
 
-OS、ライブラリ、外部のサービスの不具合や制約をワークアラウンドで避けたときは、Issue に残す (何を避けたか、どう避けたか、外せる条件)。コードのコメントにも Issue の番号を書く。恒久的な設計や妥当な設定を、ワークアラウンドとして扱わない。
+Track workarounds for bugs or limitations in operating systems, libraries, or external services in an issue. Explain what the workaround avoids, how it works, and when it can be removed. Include the issue number in a code comment. Permanent design decisions and appropriate configuration do not count as workarounds.
 
-## セキュリティ
+## Security
 
-- 秘密を、コード、設定のファイル (`wrangler.jsonc`、`.dev.vars` など)、ドキュメント、URL、GitHub Pages、ログ、Issue、PR、テストのフィクスチャ、スクリーンショットに残さない。値を出力しない。秘密には、APNs の `.p8` の鍵、X の資格情報と Webhook の署名の秘密、中継の資格情報、セッションのトークン、デバイストークン、D1 のデータを暗号化する鍵、Cloudflare の API トークンなどがある (この一覧に限らない)。
-- 運営の DB に、X の OAuth のトークン、X の API の鍵、DM の本文、ツイートの本文、要らない X の識別子を置かない。
-- 次のことは、オーナーの明示の承認を得てから行う: 課金の発生するリソースを作る、本番やプレビューへデプロイする、本番の DB に migration を当てる、権限を広げる (GitHub、Cloudflare、Apple の権限やトークンの範囲)、X の API のクレジットを買う、X の API を実際のアカウントで使う。実際の X のアカウントで X に残る操作は、各リポジトリの `AGENTS.md` が許した範囲だけで行う (tweetbox ではテスト用の @tacos_sin だけ)。
-- デプロイは、保護した GitHub の Environments と、範囲を絞った Cloudflare の資格情報で行う。CodeQL と secret scanning は、使えるリポジトリで有効にする (非公開のリポジトリでは、Free プランでは使えない)。
+- Never print secrets or leave them in code, configuration (including `wrangler.jsonc` and `.dev.vars`), documentation, URLs, GitHub Pages, logs, issues, PRs, test fixtures, or screenshots. Secrets include APNs `.p8` keys, X credentials, webhook signing secrets, relay credentials, session tokens, device tokens, D1 encryption keys, and Cloudflare API tokens.
+- Keep X OAuth tokens, X API keys, DM and tweet text, and unnecessary X identifiers out of the operator's database.
+- Obtain explicit owner approval before creating billable resources, deploying to production or preview, migrating production databases, expanding permissions or token scopes on GitHub, Cloudflare, or Apple, buying X API credits, or using the X API with a real account. Only perform actions that persist on X within the limits set by the relevant repository's `AGENTS.md`. In `tweetbox`, use only the @tacos_sin test account for those actions.
+- Deploy through protected GitHub Environments with narrowly scoped Cloudflare credentials. Enable CodeQL and secret scanning where available. They are unavailable for private repositories on the Free plan.
 
 ## GitHub Actions
 
-- 外部の Action と Docker のイメージは、完全な hash で固定し、`# v1.2.3` のように版をコメントに書く。CI の zizmor が、固定、本家の履歴にない commit、版のコメントのずれを調べる。
-- `permissions` は最小にし、`actions/checkout` の資格情報を残さない (`persist-credentials: false`)。
-- PR の信頼できないコードを `pull_request_target` で動かさない。`${{ github.event.* }}` などの外から入る値を `run:` に直に書かず、`env:` で渡す。`secrets: inherit` を使わない。
-- 再利用の Workflow を呼ぶときは、default branch の履歴にある commit の SHA で呼ぶ。
-- ツールは版で固定し、中身を確かめられる方法で入れる (`go install …@vX`、PyPI の版の固定など)。
+- Pin external actions and Docker images to full hashes. Add a version comment such as `# v1.2.3`. CI runs zizmor to check pinning, commits missing from upstream history, and mismatches between version comments and commits.
+- Minimize `permissions` and set `persist-credentials: false` for `actions/checkout`.
+- Never run untrusted PR code through `pull_request_target`. Pass external values such as `${{ github.event.* }}` through `env:` instead of interpolating them directly into `run:`. Do not use `secrets: inherit`.
+- Reference reusable workflows by a commit SHA in the default branch's history.
+- Pin tool versions and install them from verifiable sources such as `go install …@vX` or versioned PyPI releases.
 
-## GitHub の運用
+## Working on GitHub
 
-- ブランチは中身に合わせて `feature/`、`fix/`、`chore/`、`docs/` などで切り、`main` へ PR を出す。`main` へ直接 push しない (新しいリポジトリを作ったときの最初の README だけは、GitHub の自動の初期化を使ってよい)。
-- PR は squash merge する。PR のタイトルと本文がそのまま `main` のコミットになるので、変更を足したら本文も直す。
-- 文書、Issue、PR、コミットは日本語で書く。
-- 設計書から作る Issue は、タイトルの頭に設計書の ID を付ける (`[API-001] …`)。どの Issue にも、受け入れ条件と依存関係 (GitHub の issue dependencies) を書く。
-- Issue は、`zunda-pixel` の個人の GitHub Project (Project 8) で管理する。組織の Project は作らない。Project の番号や URL は推測せず、実際の Project を確かめてから触る。
-- 共通のラベル: `type:feature`、`type:security`、`type:docs`、`type:chore`、`bug`、`status:blocked`、`needs:owner` (オーナーの判断や作業が要る。自動では進めない)、`priority:p0`、`priority:p1`。リポジトリ固有のラベル (tweetbox の `workaround` など) は、そのリポジトリの決まりで使う。
-- 非公開のリポジトリでは、Free プランの Rulesets、ブランチの保護、CODEOWNERS によるレビューの依頼が効かない。上の決まりは運用で守る。
+- Choose a branch prefix that reflects the change, such as `feature/`, `fix/`, `chore/`, or `docs/`. Open a PR against `main`. Never push directly to `main`. For a new repository, GitHub may initialize the first README.
+- Squash merge PRs. The PR title and body become the commit on `main`, so keep the description current as the change evolves.
+- Write documentation, issues, pull requests, and commit messages in English.
+- Prefix issues derived from a design document with its ID, for example `[API-001] …`. Include acceptance criteria and dependencies in every issue and record dependencies in GitHub.
+- Track issues in `zunda-pixel`'s personal GitHub Project 8. Do not create an organization project. Verify the project number and URL before making changes.
+- Shared labels are `type:feature`, `type:security`, `type:docs`, `type:chore`, `bug`, `status:blocked`, `needs:owner`, `priority:p0`, and `priority:p1`. Items marked `needs:owner` require a decision or action by the owner. Do not proceed automatically. Follow local rules for repository-specific labels such as `workaround` in `tweetbox`.
+- On the Free plan, private repositories cannot enforce rulesets, branch protection, or CODEOWNERS review requests. Follow the same process manually.
 
-## GitHub の Codex のレビュー
+## Codex reviews on GitHub
 
-- 組織に入れた Codex は、PR を開いたとき、Draft から Ready にしたとき、`@codex review` とコメントしたときにレビューする。push では走り直さない。
-- レビューが付いたかを確かめ、指摘はコードで確かめてから直し、スレッドに直したコミットか、直さない理由を返す。直したあとに見てもらうときは `@codex review` とコメントし、どの commit を見たかを PR に残す。
-- 使用量の上限、未設定、実行の失敗でレビューが付かないときは、指摘なしとみなさず、そのことを PR に書く。この場合は、別のコンテキストのレビュー担当のレビューと、実際のビルドとテストで判断する。
+- The organization's Codex integration reviews a PR when it opens, when it changes from draft to ready, or when someone comments `@codex review`. Pushing changes alone does not restart the review.
+- Confirm that a review arrived. Check findings against the code and reply to each thread with the fix commit or the reason for declining the suggestion. After fixes, comment `@codex review` again and verify which commit was reviewed.
+- If a usage limit, missing configuration, or execution failure prevents a review, record that in the PR. Do not report a clean review. Base the decision on an independent review in a separate context and actual build and test results.
 
-## 各リポジトリに写すもの
+## Files to copy into each repository
 
-組織の `.github` から自動で引き継がれるのは、公開にしたときの Issue と PR のテンプレート、`CONTRIBUTING.md`、`SECURITY.md` などの community health files だけ。次のものは、各リポジトリに写して置く。
+Once the organization makes `.github` public, GitHub can inherit community health files such as issue and PR templates, `CONTRIBUTING.md`, and `SECURITY.md`. Maintain local copies of the following files in each repository.
 
-- `AGENTS.md`: この規則の写し (写した元の commit を書く) と、リポジトリ固有の規則と検証のコマンド。
-- `.github/CODEOWNERS`、`.github/pull_request_template.md`。
-- CI (`.github/workflows/`) と `zizmor.yml`、`.github/dependabot.yml` (cooldown をつける)。
-- `LICENSE`: Apache License 2.0 (tweetbox と同じ。オーナーの判断)。
+- `AGENTS.md` with these shared rules, the source commit, repository-specific rules, and verification commands.
+- `.github/CODEOWNERS` and `.github/pull_request_template.md`.
+- CI workflows in `.github/workflows/`, `zizmor.yml`, and `.github/dependabot.yml` with a cooldown.
+- `LICENSE` using Apache License 2.0, as the owner selected for `tweetbox`.
 
-共通の規則を変えたら、各リポジトリに追従の PR を出し、写した元の commit を書く。
+When shared rules change, open follow-up PRs in the affected repositories and record the source commit in each copy.
 
 ---
 
-## このリポジトリ (notification-worker)
+## Repository guidelines for notification-worker
 
-利用者が自分の Cloudflare に置く Worker のひな形。設計書の §6、§7 が対象。Issue は USER-001、X-001。約束事は `docs/adr/` (ADR-0001: 模擬の Webhook と、中継の API へ送る流れ)。中継の API との約束は、notification-service の ADR-0009。
+This repository contains the Worker template that users deploy to their own Cloudflare accounts. It implements sections 6 and 7 of the design and tracks USER-001 and X-001. See `docs/adr/`, starting with ADR-0001 for mock webhooks and forwarding to the relay. ADR-0009 in `notification-service` specifies the relay API contract.
 
-### 検証のコマンド
+### Verification
 
-Node.js と pnpm は `mise.toml` で固定している (`mise exec -- pnpm …`、または mise を有効にしたシェル)。
+Use the Node.js and pnpm versions pinned in `mise.toml`. Run `mise exec -- pnpm …` or activate mise in your shell.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm lint        # Biome
-pnpm typecheck   # wrangler types --check と tsc (本番のコードとテストで tsconfig を分けている)
-pnpm test        # Vitest。workerd の上で動かす
-pnpm build       # wrangler deploy --dry-run。デプロイはしない
+pnpm typecheck   # wrangler types --check and tsc with separate source and test configs
+pnpm test        # Vitest on workerd
+pnpm build       # wrangler deploy --dry-run only
 ```
 
-### 決まり
+### Rules
 
-- 道具 (Node.js、pnpm、TypeScript、Biome、Vitest、wrangler、`@cloudflare/vitest-plugin`) の版と設定は、notification-service とそろえる (notification-service の ADR-0001〜0003)。上げるときは、両方のリポジトリで上げる。
-- 依存は、公開から 3 日たった版を選ぶ (`pnpm-workspace.yaml` の `minimumReleaseAge`)。インストール時のスクリプトは動かさない (`allowBuilds` で false)。
-- 設定の正本は `wrangler.example.jsonc`。テスト、型、`build` はこれを使う (端末の接続を含まないので、配置には使わない)。`wrangler.jsonc` は Deploy to Cloudflare のボタンの設定で、正本に端末の接続 (Durable Object) と回数の上限を足し、`RELAY_URL` の既定を本番の中継にしたもの (食い違いは `test/scripts/wrangler-config.test.mjs` で見る)。ボタンの配置の画面は vars と秘密をどれも必須の欄にするので、任意の vars (`X_USER_ID`、`X_WEBHOOK_ID`) はどちらの設定にも置かず、型は `src/` で任意として宣言する (#59)。自分で配置する利用者は `wrangler.jsonc` を `wrangler.local.jsonc` に写して使う (コミットしない)。
-- 秘密は、名前だけを `.dev.vars.example` に書き、値は置かない。Deploy to Cloudflare のボタンは、ここに並べた秘密をどれも必須の欄にするので、任意の秘密 (`RELAY_TOKEN`、`MOCK_WEBHOOK_SECRET` など) はコメントで書き、型は `src/config.ts` で任意として宣言する (#59)。型 (`worker-configuration.d.ts`) は `pnpm types` で作る (vars は `--strict-vars=false` で文字列の型にする。テストで値を変えるため)。`wrangler.example.jsonc` か `.dev.vars.example` を変えたら作り直す (CI が `--check` で調べる)。 `vars` と `.dev.vars.example` の名前は、ボタンの配置の画面で入力を求める値にもなるので、足したら `package.json` の `cloudflare.bindings` に説明を足す (`test/scripts/wrangler-config.test.mjs` が調べる)。
-- 送り先 (`RELAY_URL`) は設定だけで決め、要求の値で変えさせない。中継の API の本文で、送信先アカウント、数値の X ユーザー ID、トークン、任意の見出し、タップ先 URL を送らない。本文はメンション・返信・引用ツイート・リツイート・いいねに関わるX が返した投稿の抜粋と、通知を起こしたアカウントの @ユーザー名・表示名・アイコンの URL (`https://pbs.twimg.com/profile_images/`) だけを許す (notification-service の ADR-0009、notification-docs の ADR-0005)。
-- フォロー通知では、公開・非公開を問わず、X のイベントに含まれるフォロー元の @ユーザー名を送る。通知プレビューを有効にしたときは、その人の表示名とプロフィール画像の URL も同じイベントから送り、追加の照会はしない。表示制限があるときは @ユーザー名だけにする (オーナーの指定。tweetbox #889、#1347)。
-- Webhook の署名は、生の本文を解析する前に確かめる。時刻の幅でやり直しを拒む。
-- ログには、答えの数、設定の名前、エラーの名前だけを出す。資格情報、鍵、イベントの中身、中継の API のエラーの本文を出さない。
-- `ENABLE_X_ACTIVITY` は既定で `"false"`。X の規約の判断 (LEGAL-001) が通るまで、X の連携を作らない。実際の X のアカウントや X の API を使わない。
-- `wrangler deploy` を `--dry-run` なしで動かさない。利用者の Cloudflare へのデプロイは、利用者が自分で行う (README の手順)。運営の配置の Workflow は置かない。共通規則の「保護した GitHub の Environments でデプロイする」と違い、運営の本番の Worker は、オーナーがその都度承認して、手元の CLI で、リポジトリの外に置いた設定から配置する。このリポジトリは利用者が自分で配置するための公開コードで、運営の本番の設定 (許可するアカウント、Webhook の ID など) を置かないため。以前の sandbox の配置 Workflow は、端末の接続を含まない構成で、同じ名前の本番の Worker を上書きしかねなかったので取り除いた。
-- 名前付きの export を `src/index.ts` に置かない (Workers の別の入口として呼べてしまうため)。テストは `src/app.ts` の `handle` を、外へ送る処理を差し替えて呼ぶ。
+- Keep the versions and settings for Node.js, pnpm, TypeScript, Biome, Vitest, Wrangler, and `@cloudflare/vitest-plugin` aligned with `notification-service` (its ADRs 0001–0003). Upgrade both repositories together.
+- Use dependencies released at least three days ago (`minimumReleaseAge` in `pnpm-workspace.yaml`). Disable install scripts with `allowBuilds` set to false.
+- `wrangler.example.jsonc` is the source of truth for types, tests, and builds. It omits device pairing and cannot be used for deployment. For the Deploy to Cloudflare button, `wrangler.jsonc` adds pairing through a Durable Object and rate limits. Its default `RELAY_URL` points to the production relay. Check for drift in `test/scripts/wrangler-config.test.mjs`. The deployment form requires all variables and secrets it displays. Omit optional variables (`X_USER_ID` and `X_WEBHOOK_ID`) from both files and declare them as optional under `src/` (#59). For manual deployment, users copy `wrangler.jsonc` to an untracked `wrangler.local.jsonc`.
+- Put only secret names in `.dev.vars.example`. The button treats every listed secret as required, so comment out optional names such as `RELAY_TOKEN` and `MOCK_WEBHOOK_SECRET` and declare them as optional in `src/config.ts` (#59). Generate `worker-configuration.d.ts` with `pnpm types`. Use `--strict-vars=false` to type variables as strings so tests can vary their values. Regenerate after changes to `wrangler.example.jsonc` or `.dev.vars.example`. CI checks with `--check`. When adding a variable or secret requested by the deployment form, add a description to `cloudflare.bindings` in `package.json`. The configuration test checks these descriptions.
+- Read `RELAY_URL` only from configuration. Never accept a relay destination from a request. Do not send the destination account, numeric X user ID, token, arbitrary title, or tap URL in the relay API body. The only post content allowed is an excerpt returned by X for a mention, reply, quote tweet, retweet, or like. Actor metadata is limited to the @username, display name, and icon URL on `https://pbs.twimg.com/profile_images/` (notification-service ADR-0009 and notification-docs ADR-0005).
+- For follow notifications, send the follower's @username from the X event regardless of account visibility. When previews are enabled, also send the display name and profile image URL from the same event. Do not make an extra lookup. When display restrictions apply, include only the @username (owner decision, tweetbox #889 and #1347).
+- Verify the webhook signature over the raw body before parsing it. Reject replays outside the timestamp window.
+- Log only response counts, setting names, and error names. Never log credentials, keys, event content, or relay API error bodies.
+- Keep `ENABLE_X_ACTIVITY` set to `"false"` by default. Do not implement X integration before the terms assessment (LEGAL-001) is approved. Do not use real X accounts or call the live X API.
+- Never run `wrangler deploy` without `--dry-run`. Users deploy to their own Cloudflare accounts following the README. Do not add an operator deployment workflow. This repository is an exception to the shared rule on protected GitHub Environments. For each operator production deployment, obtain explicit owner approval and use the local CLI with configuration outside the repository. This template is public. Keep production settings, including permitted accounts and webhook IDs, out of it. The previous sandbox workflow lacked pairing and risked overwriting a production Worker of the same name, so it was removed.
+- Do not add named exports to `src/index.ts`. They could expose additional Worker entry points. Test `handle` from `src/app.ts` with replacements for outbound calls.

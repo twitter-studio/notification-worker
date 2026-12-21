@@ -1,19 +1,19 @@
-# ADR-0006: 接続の API を Durable Object の前で制限する
+# ADR-0006 — Rate-limit the pairing API before accessing the Durable Object
 
-Status: Accepted / 2026-11-16。対象: #93。
+Status: Accepted / 2026-11-16. Applies to #93.
 
-## 背景
+## Context
 
-未認証の `/v1/pairing/challenge` が、存在しない接続コードでも配送と共有の Durable Object のトランザクションを呼んでいた。ほかの管理 API も、形だけ合う管理資格情報から保存先へ届く可能性がある。
+The unauthenticated `/v1/pairing/challenge` endpoint invoked transactions on the Durable Object shared with delivery even for nonexistent pairing codes. Other management endpoints could also reach storage with credentials that merely matched the expected format.
 
-## 決定
+## Decision
 
-既存の `CONNECT_LIMITER` を `/v1/pairing` 配下の全要求に適用する。GET の版確認も保存先を読むため対象とする。`pairing:` と接続元の IP をキーに、全 API を合わせて 10 回/60 秒に制限する。IPv6 は既存の `sourceKey` で /64 にまとめる。`/connect`・`/setup`・OAuth とはキーを分ける。超過は 429 と `Retry-After: 60`、binding 未設定は 503 とし、保存先のメソッドを呼ばない。
+Apply the existing `CONNECT_LIMITER` to all requests under `/v1/pairing`, including the GET version check because it also reads storage. Use `pairing:` and the source IP as the key. Limit all pairing endpoints combined to 10 requests per 60 seconds. Group IPv6 by /64 using the existing `sourceKey`. Use separate keys for `/connect`, `/setup`, and OAuth. Return 429 with `Retry-After: 60` on excess requests and 503 when the binding is missing. In both cases, skip all storage methods.
 
-## 採らなかった案
+## Alternatives considered
 
-プロセス内の Map では別の isolate から制限を避けられる。新しい Durable Object で制限すると、保護する前にストレージ処理が増える。既存の Rate Limiting binding を再利用する。
+A process-local Map would allow requests through other isolates to bypass the limit. A new Durable Object would increase storage work before the protection took effect. Reuse the existing Rate Limiting binding.
 
-## 影響と残る確認
+## Consequences and outstanding checks
 
-[Cloudflare の仕様](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) を 2026-11-16 に確認した。拠点ごとの近似制限で、分散した接続元を含む総要求数・費用の厳密な上限ではない。共有 IP の利用者も枠を分け合う。手動の配置設定にも `CONNECT_LIMITER` が必要になる。新しい課金リソースは作らない。利用者のプランでの利用可否、稼働版の binding・namespace と WAF の有無は、実配置前に #93 / notification-docs#66 で照合する。ローカルの dry-run だけでは稼働確認にならない。
+We reviewed the [Cloudflare specification](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) on 2026-11-16. Limits are approximate per location. They impose no strict cap on total requests or cost across distributed sources. Users sharing an IP also share the allowance. Manual deployment configurations must include `CONNECT_LIMITER`. This creates no new billable resources. Before deploying, verify availability on the user's plan, the live binding and namespace, and whether a WAF is in place under #93 and notification-docs#66. A local dry run alone cannot confirm the live configuration.

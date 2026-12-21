@@ -28,8 +28,8 @@ const RequestBody = z.strictObject({
   app_state: z.string().regex(Random),
 });
 /**
- * `use_connect_login` は、接続のログインの許可で設定する (ブラウザを開かない)。許可がなければ 410 で、アプリはブラウザでの
- * ログインに戻る (ADR-0009 の 2026-11-12 の変更)。
+ * `use_connect_login` reuses the connection login grant without opening a browser. If the grant is
+ * unavailable, 410 tells the app to fall back to browser login (ADR-0009, 2026-11-12).
  */
 const Start = RequestBody.extend({ use_connect_login: z.literal(true).optional() });
 const Finish = RequestBody.extend({ key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/) });
@@ -77,30 +77,25 @@ export async function handleDMPreview(
       key: `dm-preview:${sourceKey(request.headers.get("CF-Connecting-IP") ?? "unknown")}`,
     })
   ).success;
-  // アプリからの API は 429 を返す (アプリが待つように伝える)。ブラウザのページは、本文のない 429 を返すと空のページになり、
-  // 閉じた利用者には「キャンセルした」と出る。どのログインか分かればアプリへ戻し、分からなければ文のページを出す (#84)。
+  // The app handles 429. A blank 429 page in a browser would appear as a cancellation when closed.
+  // Return to the app for known logins or show a message for unknown ones (#84).
   if (limited && url.pathname.startsWith("/v1/pairing/dm-preview/")) return reply(429);
   const tooMany = () => {
-    const ja = /^ja\b/i.test(request.headers.get("Accept-Language") ?? "");
-    return new Response(
-      ja
-        ? "続けて試したため、受け付けませんでした。1分ほど待ってから、Tweetboxでもう一度お試しください。"
-        : "Too many attempts. Wait a minute, then try again from Tweetbox.",
-      { status: 429, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } },
-    );
+    return new Response("Too many attempts. Wait a minute, then try again from Tweetbox.", {
+      status: 429,
+      headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+    });
   };
-  // state の形が合わなければ、Durable Object を読まない (上限の中で流し続けられても、呼び出しを増やさない)。
+  // Reject malformed states before reading the Durable Object to limit calls even within the rate
+  // limit.
   const state = url.searchParams.get("state") ?? "";
   const knownState = /^dmp_[A-Za-z0-9_-]{43}$/.test(state);
-  // ブラウザに本文のない応答を返すと空のページになり、閉じた利用者には「キャンセルした」と出る (#84)。
+  // Closing a blank browser page would look like a user cancellation (#84).
   const startAgain = (status: number) => {
-    const ja = /^ja\b/i.test(request.headers.get("Accept-Language") ?? "");
-    return new Response(
-      ja
-        ? "この設定は、もう始まっているか、期限が切れています。Tweetboxでもう一度お試しください。"
-        : "This setup has already started or expired. Try again from Tweetbox.",
-      { status, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } },
-    );
+    return new Response("This setup has already started or expired. Try again from Tweetbox.", {
+      status,
+      headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+    });
   };
   const toAppLimited = (appState: string, cookies: string[] = []) =>
     redirect(
@@ -133,7 +128,8 @@ export async function handleDMPreview(
     if (!route || !config.allowed.has(route.recipient)) return reply(404);
     if (url.pathname.endsWith("/start")) {
       if ("use_connect_login" in value && value.use_connect_login === true) {
-        // 回数の制限 (30 秒に 1 回) は使わない。許可がなくて断ったとき、アプリがすぐブラウザでのログインを始められるように。
+        // Skip the once-per-30-seconds limit so the app can start browser login immediately if the
+        // grant is missing.
         const claimed = await store.claimDMPreviewGrant({
           managementHash,
           recipient: route.recipient,
@@ -169,7 +165,8 @@ export async function handleDMPreview(
     }
     if (!url.pathname.endsWith("/finish")) return reply(404);
     const input = Finish.parse(value);
-    // 接続のログインの許可で始めた要求なら、そのトークンを使う (本人は接続のときに確かめてある)。
+    // Reuse the token for a request started with a connection login grant. Pairing already verified
+    // the user's identity.
     const granted = await store.takeDMPreviewGrant(
       value.route_id,
       managementHash,
@@ -196,13 +193,15 @@ export async function handleDMPreview(
       );
     }
     if (!user || user.userID !== route.recipient) return reply(403);
-    // どこで読めなかったか、何を飛ばしたかを、結果が決まってから 1 行残す。値、ID、トークン、本文は出さない (#71)。
+    // Log one outcome line with failure stages and skipped items. Omit values, IDs, tokens, and
+    // message bodies (#71).
     const log = (outcome: string, fields: Record<string, unknown>) =>
       (outcome === "prepared" ? console.info : console.error)(
         JSON.stringify({ event: "dm_preview_setup", outcome, ...fields }),
       );
     try {
-      // トークン交換と本人照合の2回を含め、無料プランの外部要求50回の内側に収める。
+      // The free plan allows 50 outbound requests, including token exchange and identity
+      // verification.
       let remaining = 48;
       const bounded: RelayDeps = {
         ...deps,
@@ -269,7 +268,8 @@ export async function handleDMPreview(
         plaintext.fill(0);
       }
     } catch (error) {
-      // 材料を集める処理の外 (Durable Object の呼び出し、暗号化) の失敗も、段階の分からない 503 にしない。
+      // Identify the failure stage even for 503s outside key collection (Durable Object calls or
+      // encryption).
       log("failed", { stage: "unexpected", problem: errorName(error) });
       return reply(503);
     }
@@ -283,15 +283,15 @@ export async function handleDMPreview(
       return limited ? tooMany() : startAgain(400);
     const code = url.searchParams.get("code");
     const error = url.searchParams.has("error") || !code || code.length > 512;
-    // 上限の中でも、本人が断ったことは先に伝える (接続の流れと同じ)。上限の中では書き込まない。
-    // 要求は 10 分で切れるか、同じルートの次の開始で置き換わる。
+    // As in the connection flow, report user denial first even when rate-limited. Avoid writes
+    // while limited. Requests expire in ten minutes or when the same route starts again.
     if (limited)
       return error
         ? redirect(
             `${callback}?${new URLSearchParams({ state: session.appState, error: "denied" })}`,
             [cookie(browserCookie, "", 0)],
           )
-        : // 認可コードは使い切りで、すぐに切れる。後で同じ戻り先を開き直せないので、アプリへ戻して初めからやり直してもらう。
+        : // Authorization codes expire quickly and work only once. Restart in the app if the callback cannot be reused.
           toAppLimited(session.appState, [cookie(browserCookie, "", 0)]);
     if (error)
       await store.takeDMPreview(
@@ -306,7 +306,8 @@ export async function handleDMPreview(
       [cookie(browserCookie, "", 0)],
     );
   }
-  // `GET /dm-preview` は、確かめのページを出さずに X へ送る (ADR-0008)。要求は、管理キーで認証した `/start` でしか作れない。
+  // GET /dm-preview redirects to X without a confirmation page (ADR-0008). Only /start
+  // authenticated with the management key can create the request.
   if (url.pathname !== "/dm-preview" || request.method !== "GET") return reply(404);
   const session = knownState ? await store.readDMPreview(state) : undefined;
   if (session?.kind !== "prepared" || !config.allowed.has(session.recipient))
@@ -336,11 +337,12 @@ export async function handleDMPreview(
   return redirect(authorize.href, [cookie(browserCookie, browser)]);
 }
 
-/** アプリが受け取る材料の上限 (128KiB から nonce と tag を引いた大きさ)。 */
+/** Maximum key material the app accepts, 128 KiB minus the nonce and tag. */
 const materialLimit = 131044;
 const Version = z.object({ public_key_version: z.string().regex(/^[0-9]{1,20}$/) });
-// 署名鍵は 4 つの項目だけで確かめる。juicebox_config は本人の復旧鍵を選ぶときだけ見る
-// (X の文書は中身を定めていないので、ほかの形でも署名鍵まで捨てない。#71)。
+// Validate only the four signing key fields. Check juicebox_config only when choosing the user's
+// recovery key. X leaves its format unspecified, so unfamiliar formats must not invalidate signing
+// keys (#71).
 const SigningRecord = Version.extend({
   public_key: z.string().min(1).max(1024),
   signing_public_key: z.string().min(1).max(1024),
@@ -350,7 +352,7 @@ type SigningRecord = z.infer<typeof SigningRecord>;
 const JuiceboxConfig = z
   .object({ key_store_token_map_json: z.string().min(1).max(65536) })
   .passthrough();
-// 記録は 1 件ずつ確かめる。1 件の形が合わないだけで、ほかの鍵まで捨てないため (#71)。
+// Validate records separately so a malformed entry cannot discard other keys (#71).
 const Keys = z.object({
   data: z.union([z.array(z.unknown()).max(100), z.record(z.string(), z.unknown())]),
 });
@@ -363,12 +365,13 @@ const Conversations = z.object({
     .optional(),
   data: z.array(z.unknown()).max(1000).default([]),
 });
-// 相手は participant_ids か会話の ID (`A-B`) から決める。participant_ids に本人が入るか、いつも入るかを
-// X の文書は書いていないので、項目ごとに確かめ、片方が欠けていても読めるようにする (#71)。
+// Identify the other participant via participant_ids or the conversation ID (A-B). X does not
+// specify whether participant_ids always exists or includes the user. Validate each field
+// independently and allow either to be absent (#71).
 const ConversationID = z.object({ id: z.string().max(64) });
 const ConversationType = z.object({ type: z.string().max(32) });
 const Participants = z.object({ participant_ids: z.array(XUserID).max(2) });
-// アプリは 1 件 16384 バイトまでしか受けない。
+// The app accepts at most 16,384 bytes per record.
 const RotationEvent = z
   .string()
   .max(16384)
@@ -379,7 +382,10 @@ const History = z.object({
     .default({ conversation_key_events: [] }),
 });
 
-/** 鍵の材料を読めなかった段階。ログには段階の名前、HTTP の状態、X の problem の種類、形のずれた項目の名前だけを出す。 */
+/**
+ * Failure stage while reading key material. Log only the stage name, HTTP status, X problem type,
+ * and names of malformed fields.
+ */
 type Stage = "own_keys" | "conversations" | "conversation_events" | "peer_keys";
 type Counts = Record<string, number>;
 type Detail = {
@@ -399,7 +405,10 @@ class SetupFailure extends Error {
   }
 }
 
-/** zod の失敗を、値を含まない項目の名前と種類にする (配列の位置は `#` にまとめる)。 */
+/**
+ * Reduce Zod failures to field names and issue types without values. Replace array indices with
+ * `#`.
+ */
 function issueNames(error: z.ZodError): string[] {
   return [
     ...new Set(
@@ -411,7 +420,7 @@ function issueNames(error: z.ZodError): string[] {
   ].slice(0, 5);
 }
 
-/** X の problem の `type` の末尾 (`…/problems/not-authorized-for-resource` など) だけを取る。 */
+/** Keep only the last component of the X problem type, e.g. `not-authorized-for-resource`. */
 function problemName(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const errors = "errors" in value && Array.isArray(value.errors) ? value.errors : [];
@@ -422,19 +431,19 @@ function problemName(value: unknown): string | undefined {
   return name && /^[a-z][a-z-]{0,63}$/.test(name) ? name : undefined;
 }
 
-/** 例外の名前 (`TimeoutError` など)。外から来た文字列は出さない。 */
+/** Report exception names such as TimeoutError without including external strings. */
 function errorName(error: unknown): string {
   const name = error instanceof Error ? error.name : "unknown";
   return /^[A-Za-z]{1,64}$/.test(name) ? name : "unknown";
 }
 
-/** 失敗をログの欄にする。段階の分からない例外は、名前だけを出す。 */
+/** Build log fields for failures. Only record the exception name if the stage is unknown. */
 function describeFailure(error: unknown): Record<string, unknown> {
   if (error instanceof SetupFailure) return { stage: error.stage, ...error.detail };
   return { stage: "unexpected", problem: errorName(error) };
 }
 
-/** 飛ばした理由のキー。締め切りと回数の上限は、段階を問わず同じキーで数える。 */
+/** Group skipped items by reason. Count deadlines and request limits across all stages. */
 function failureReason(error: SetupFailure): string {
   if (error.stage === "deadline" || error.stage === "budget") return error.stage;
   const { status, problem, issues } = error.detail;
@@ -450,7 +459,10 @@ async function collectMaterial(
   canReadConversation: () => boolean,
 ) {
   const deadline = Date.now() + 40_000;
-  /** 飛ばした会話や記録の数と、data と一緒に届いた部分的な errors の数を、理由ごとに数える (ログに出す)。 */
+  /**
+   * Count skipped conversations, skipped records, and partial errors returned alongside data by
+   * reason for logging.
+   */
   const skipped: Counts = {};
   const partial: Counts = {};
   const count = (counts: Counts, key: string, by = 1) => {
@@ -462,8 +474,9 @@ async function collectMaterial(
   });
 
   /**
-   * X の API を 1 回呼ぶ。`errors` が付いた応答は、`keep` の中身が空でないときだけ部分的な失敗として通す
-   * (展開した相手を引けないときなど。#71)。`never` は errors があれば止める。
+   * Make one X API request. Accept a response with errors only when the field selected by `keep` is
+   * nonempty (for example, a participant expansion failed, #71). With `never`, any errors stop
+   * processing.
    */
   async function get(
     stage: Stage,
@@ -486,7 +499,7 @@ async function collectMaterial(
       bytes = await readBody(response, 131072);
     } catch (error) {
       if (error instanceof SetupFailure) throw new SetupFailure(error.stage, { during: stage });
-      // 全体の締め切りの残りで切れたものは、その API の時間切れと区別して残す。
+      // Distinguish the overall deadline from a timeout on this API call.
       if (deadline <= Date.now()) throw new SetupFailure("deadline", { during: stage });
       throw new SetupFailure(stage, { problem: errorName(error) });
     }
@@ -503,13 +516,13 @@ async function collectMaterial(
     if (!bytes) throw new SetupFailure(stage, { status, problem: "unreadable_body" });
     if (typeof value !== "object" || value === null || Array.isArray(value))
       throw new SetupFailure(stage, { status, problem: "invalid_json" });
-    // errors が配列でない形なら、エラーがないとはみなさない (本人の鍵の never をすり抜けないため)。
+    // Treat a non-array errors field as malformed so it cannot bypass `never` for the user's keys.
     const listed = "errors" in value ? value.errors : undefined;
     if (listed != null && !Array.isArray(listed))
       throw new SetupFailure(stage, { status, problem: "invalid_errors" });
     const errors: unknown[] = Array.isArray(listed) ? listed : [];
     if (errors.length) {
-      // 公開鍵の data は、記録 1 件のオブジェクトで返ることもある。
+      // X can return public key data as a single record object.
       const filled = (content: unknown) =>
         Array.isArray(content)
           ? content.length > 0
@@ -541,7 +554,8 @@ async function collectMaterial(
         stage,
         `/2/users/${user}/public_keys`,
         { "public_key.fields": fields + (recovery ? ",juicebox_config" : "") },
-        // 本人の鍵は、引けなかった記録が新しい版かもしれないので、部分的な errors でも止める。
+        // Stop even on partial errors for the user's own keys. A missing record could be a newer
+        // version.
         recovery ? "never" : "data",
       ),
     );
@@ -558,9 +572,12 @@ async function collectMaterial(
       dropped,
     };
   }
-  /** 1 対 1 の会話の相手。participant_ids と会話の ID の両方があれば、食い違わないものだけを使う。 */
+  /**
+   * For direct conversations, use a peer only if participant_ids and the conversation ID agree when
+   * both are present.
+   */
   function peerOf(row: unknown): string | undefined {
-    // 項目があるのに読めない行は、グループかどうかを決められないので飛ばす。
+    // Skip malformed fields because we cannot tell if the conversation is a group.
     if (typeof row !== "object" || row === null) return undefined;
     if ("type" in row) {
       const type = ConversationType.safeParse(row);
@@ -575,8 +592,8 @@ async function collectMaterial(
         if (!members.includes(owner) || members[0] === members[1]) return undefined;
         fromID = members.find((member) => member !== owner);
       } else if (!/^[0-9]{1,19}$/.test(id.data.id)) {
-        // 会話イベントの文書が認める形 (数字、`A-B`、`g` で始まる) のどれでもない ID は読めないものとして飛ばす。
-        // 数字だけの ID は、何を指すかを文書が書いていないので、participant_ids で決める。
+        // Skip IDs outside the documented conversation event formats (digits, A-B, or a g prefix).
+        // X leaves numeric IDs ambiguous, so use participant_ids for those.
         return undefined;
       }
     }
@@ -616,7 +633,8 @@ async function collectMaterial(
         BigInt(a.record.public_key_version) > BigInt(b.record.public_key_version) ? -1 : 1,
       )[0];
     if (!recoverable) throw new SetupFailure("no_recovery_key");
-    // 選んだ鍵より新しい版の記録を読めなければ、古い鍵で黙って準備しない (PIN の復旧が古い設定に向く)。
+    // Fail if a newer record is unreadable. Silently using an older key could direct PIN recovery
+    // to outdated settings.
     const newest = BigInt(recoverable.record.public_key_version);
     const unreadable = [
       ...own.dropped,
@@ -636,8 +654,9 @@ async function collectMaterial(
       })
     )
       throw new SetupFailure("own_keys", { problem: "newer_key_unreadable" });
-    // 復旧の設定のない新しい版は止めずに数える。X の文書は、どの版にも juicebox_config が付くかを書いておらず、
-    // 実際のアカウントで確かめた CLI (#413) も同じ選び方で準備できたため。
+    // Count newer versions without recovery settings and continue. X does not guarantee
+    // juicebox_config on every version. The CLI used this selection successfully with a real
+    // account (#413).
     const newerWithoutRecovery = own.records.filter(
       ({ record }) => BigInt(record.public_key_version) > newest,
     ).length;
@@ -666,7 +685,7 @@ async function collectMaterial(
           ),
         );
       } catch (error) {
-        // 2 ページ目からは、見つけた相手で続ける。
+        // From the second page on, continue with the peers found so far.
         if (page === 0 || !(error instanceof SetupFailure)) throw error;
         count(skipped, failureReason(error));
         break;
@@ -701,7 +720,7 @@ async function collectMaterial(
       signingKeys,
       keyChangesByConversation: rotations,
     });
-    // 会話を足すたびに全体を数え直さず、足す分だけを数える (区切りの `,` の分も足す)。
+    // Count only the bytes a new conversation adds, including the separating comma.
     let size = bytesOf(material());
     for (const peer of peers) {
       if (deadline <= Date.now() || !canReadConversation()) {
@@ -734,7 +753,8 @@ async function collectMaterial(
           count(skipped, "peer_keys:none");
           continue;
         }
-        // アプリが保存する署名鍵は 100 件まで。超える会話は飛ばし、ほかの会話を残す。
+        // The app stores at most 100 signing keys. Skip conversations over the limit and keep the
+        // others.
         if (signingKeys.length + peerSigners.length > 100) {
           count(skipped, "signing_key_limit");
           continue;
@@ -752,7 +772,7 @@ async function collectMaterial(
         signingKeys.push(...peerSigners);
         rotations[conversation] = events;
       } catch (error) {
-        // 1 つの会話を読めなくても、ほかの会話の本文は出せるので続ける。
+        // Other conversations can still show previews if one cannot be read.
         if (!(error instanceof SetupFailure)) throw error;
         count(skipped, failureReason(error));
       }

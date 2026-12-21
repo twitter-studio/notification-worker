@@ -28,24 +28,29 @@ type Row = {
   tag?: string;
 };
 
-/** X の API の偽物。呼ばれた要求を残し、本人のトークンと App-only の Bearer の使い分けも確かめられるようにする。 */
+/** Record requests to a fake X API to verify the use of user tokens and app-only bearer tokens. */
 function fakeX(options: {
   me: string;
   existing?: Row[];
   failCreate?: string;
   throwOnCreate?: string;
   loseResponseOn?: string;
-  /** 作った後、読めない本文 (200 の `{}`) を返す種類。 */
+  /**
+   * Event types for which creation succeeds with an unreadable result (200 with an empty object).
+   */
   garbleCreateOn?: string;
-  /** ほかの接続が同じ時に作ったとして、`conflictTag` の購読を置いて 409 を返す種類。 */
+  /**
+   * Simulate a concurrent creation for this type by adding a subscription with conflictTag and
+   * returning 409.
+   */
   conflictOn?: string;
   conflictTag?: string;
-  /** 応答をなくした後、一覧も読めなくする。 */
+  /** Fail the list request too after losing the response. */
   breakListOnLose?: boolean;
   failDelete?: boolean;
-  /** 消す要求に応えない (時間切れ)。 */
+  /** Simulate a DELETE timeout. */
   throwOnDelete?: boolean;
-  /** 消さずに、この本文を 200 で返す。 */
+  /** Return this body with status 200 without deleting anything. */
   deleteReply?: unknown;
   hideFromList?: boolean;
 }) {
@@ -156,14 +161,14 @@ function store(env: Env) {
   return found;
 }
 
-/** Durable Object に保存した値を、そのまま読む。 */
+/** Read the raw value stored in the Durable Object. */
 async function stored<T>(env: Env, key: string): Promise<T | undefined> {
   const stub = env.PAIRING_ROUTES?.getByName("routes");
   if (!stub) throw new Error("Missing store");
   return runInDurableObject(stub, (_instance, state) => state.storage.kv.get<T>(key));
 }
 
-/** この Worker が作った購読の tag の頭。 */
+/** Tag prefix for subscriptions created by this Worker. */
 async function ownTag(env: Env): Promise<string> {
   return `tweetbox-worker-connect-${await store(env).workerID()}`;
 }
@@ -172,12 +177,12 @@ async function recorded(env: Env, user: string): Promise<string[]> {
   return (await stored<Record<string, string[]>>(env, "subscriptions"))?.[user] ?? [];
 }
 
-/** 購読を作り始めた (確かめの印を付けた) アカウントか。 */
+/** Does the account have a reconciliation marker indicating a subscription creation attempt? */
 async function unsure(env: Env, user: string): Promise<boolean> {
   return (await stored<Record<string, number>>(env, "unsure"))?.[user] !== undefined;
 }
 
-/** 確かめの印を、外せるだけ古くする (X の一覧が追いつくのを待った後にする)。 */
+/** Age the marker past the deadline for X's subscription list to catch up. */
 async function ageUnsure(env: Env, user: string) {
   const stub = env.PAIRING_ROUTES?.getByName("routes");
   if (!stub) throw new Error("Missing store");
@@ -187,12 +192,12 @@ async function ageUnsure(env: Env, user: string) {
   });
 }
 
-// テストの途中で失敗しても、次のテストに保存した状態を残さない。
+// Isolate test state even if the previous test failed midway.
 afterEach(async () => {
   const stub = testEnv().PAIRING_ROUTES?.getByName("routes");
   if (stub)
     await runInDurableObject(stub, (instance, state) => {
-      // 接続のログインの許可は、ストレージではなくメモリにある。
+      // The connection login grant lives only in memory.
       (instance as unknown as { dmPreviewGrants: Map<string, unknown> }).dmPreviewGrants.clear();
       return state.storage.deleteAll();
     });
@@ -212,7 +217,7 @@ function connectEnv(user: string, overrides: Partial<Env> = {}): Env {
   });
 }
 
-/** 応答が置いた Cookie のうち、名前の合うものを `名前=値` の形で返す。 */
+/** Return the matching response cookie as name=value. */
 function setCookie(response: Response, name: string): string {
   return (
     response.headers
@@ -223,8 +228,8 @@ function setCookie(response: Response, name: string): string {
 }
 
 /**
- * `/connect` を開き、X の認可の URL と、ブラウザの Cookie を受け取る。断られたら、その応答が `started` に入る。
- * `headers` は、アプリがブラウザを開く最初の要求に付ける見出し (管理キー)。
+ * Open /connect to get the X authorization URL and browser cookie. On rejection, `started` holds
+ * the response. The app sends the management key in `headers` on the initial browser request.
  */
 async function startLogin(
   env: Env,
@@ -272,7 +277,7 @@ function appRedirect(response: Response) {
   return Object.fromEntries(location.searchParams);
 }
 
-/** 今の署名付きの接続 (ADR-0007) で、出したコードを使ってルートを足す。 */
+/** Add a route with the issued code using signed pairing (ADR-0007). */
 async function pairWithCode(
   env: Env,
   deps: ReturnType<typeof fakeX>["deps"],
@@ -305,7 +310,7 @@ async function pairWithCode(
   return { route_id, status: connected.status, call };
 }
 
-test("Tweetbox の NotificationTransportTests と同じ接続コードと要求で同じ証明を返す", async () => {
+test("matches Tweetbox NotificationTransportTests for the same pairing code and request proof", async () => {
   const user = "1111111111111111111";
   const env = connectEnv(user);
   const code = `tpc_${"C".repeat(43)}`;
@@ -354,7 +359,7 @@ describe("connecting with an X login", () => {
     const login = await startLogin(env, x, user, "mention,reply,like", manager);
     expect(login.started.status).toBe(302);
     expect(login.started.headers.get("Cache-Control")).toBe("no-store");
-    // X へ移るとき、`/connect` の引数を Referer で渡さない。
+    // Do not send /connect parameters to X in the Referer header.
     expect(login.started.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(login.started.headers.getSetCookie()).toEqual([
       expect.stringMatching(
@@ -387,7 +392,7 @@ describe("connecting with an X login", () => {
     const creations = x.calls.filter(
       (call) => call.path === "/2/activity/subscriptions" && call.method === "POST",
     );
-    // メンションと、qualifiers で向きを付けたいいねは、持ち主の購読を使い、返信だけを作る。
+    // Reuse the owner's mention and direction-qualified like subscriptions. Create only replies.
     const sent = creations.map((call) => JSON.parse(call.body) as Record<string, unknown>);
     expect(sent.map(({ tag, ...rest }) => rest)).toEqual([
       { event_type: "post.reply.create", filter: { user_id: user }, webhook_id: webhookID },
@@ -403,12 +408,12 @@ describe("connecting with an X login", () => {
         ?.authorization,
     ).toBe("Bearer app-bearer");
 
-    // state は使い切り。同じ戻り先をもう一度開いても、コードは出ない。
+    // Each state allows one callback. Reopening it cannot issue another code.
     expect((await callback(env, x, `code=x-code&state=${login.state}`, login.cookie)).status).toBe(
       400,
     );
 
-    // コードは、ログインを始めたアプリの管理キーでしか使えない。
+    // Only the management key of the initiating app can redeem the code.
     const stranger = await pairWithCode(
       env,
       x.deps,
@@ -421,12 +426,13 @@ describe("connecting with an X login", () => {
     expect(paired.status).toBe(204);
     const target = (await deliveryTargets(env)).find((item) => item.routeID === paired.route_id);
     expect(target?.eventTypes).toEqual(["mention", "reply", "like"]);
-    // 持ち主の一覧で、X のログインでつないだルートと分かる。
+    // The owner's list identifies the route as paired through X login.
     expect((await store(env).list()).find((route) => route.route_id === paired.route_id)).toEqual(
       expect.objectContaining({ x_login: true, connected_at: expect.any(String) }),
     );
 
-    // 外すと、Worker が作った購読だけを消す。持ち主の購読は残る。
+    // Disconnecting removes only subscriptions created by the Worker, preserving the owner's
+    // subscriptions.
     expect((await paired.call("/disconnect", { route_id: paired.route_id })).status).toBe(204);
     const deletions = x.calls.filter((call) => call.method === "DELETE");
     expect(deletions.map((call) => [call.path, call.authorization])).toEqual([
@@ -497,13 +503,14 @@ describe("connecting with an X login", () => {
     const user = "1212121212121212121";
     const env = connectEnv(user);
     const x = fakeX({ me: user });
-    // 接続元の上限を超えていても、期限切れを伝える (上限が戻るのを待っても、つながらない)。
+    // Even when rate-limited, report expiry. Waiting for the limit to clear cannot restore an
+    // expired login.
     const limited = connectEnv(user, {
       CONNECT_LIMITER: { limit: async () => ({ success: false }) },
     });
     for (const returning of [env, limited]) {
       const login = await startLogin(env, x, user, "mention", `tpm_${"E".repeat(43)}`);
-      // ログインの途中の状態の期限を、過去に書き換える。
+      // Move the pending login's expiration into the past.
       const taken = await store(env).takeLogin(login.state);
       if (!taken.login) throw new Error("Missing login");
       await store(env).finishLogin(login.state);
@@ -535,8 +542,8 @@ describe("connecting with an X login", () => {
       ]);
       expect(x.rows.size).toBe(0);
       expect(await recorded(env, user)).toEqual([]);
-      // 作り始めたアカウントは、片付けが一覧で探すまで確かめの印を残す。印を付けた直後の一覧では外さない
-      // (X の一覧に出るのが遅れることがある)。
+      // Keep the reconciliation marker until cleanup can check the list. An immediate lookup may
+      // miss subscriptions that X has yet to list.
       expect(await unsure(env, user)).toBe(true);
       await cleanupWorkerSubscriptions(env, store(env), x.deps);
       expect(await unsure(env, user)).toBe(true);
@@ -555,13 +562,14 @@ describe("connecting with an X login", () => {
     const back = appRedirect(
       await callback(env, x, `code=x-code&state=${login.state}`, login.cookie),
     );
-    // コードが有効な間は、ルートがなくても消さない。
+    // A valid code protects subscriptions even before a route exists.
     await cleanupWorkerSubscriptions(env, store(env), x.deps);
     expect(x.rows.size).toBe(1);
 
     const paired = await pairWithCode(env, x.deps, user, back.code ?? "", manager);
     expect(paired.status).toBe(204);
-    // 手動の配送先が同じアカウントにあれば、最後のルートを外しても消さない。
+    // A manual destination for the same account protects subscriptions even after the last route is
+    // removed.
     const withManual = testEnv({
       ...env,
       X_RELAY_ROUTES: JSON.stringify({
@@ -580,7 +588,8 @@ describe("connecting with an X login", () => {
     expect(removed.status).toBe(204);
     expect(x.rows.size).toBe(1);
 
-    // 手動の配送先がなくなれば、定期の処理が片付ける。消せなかったら記録に残し、次に試すまでの間を延ばす。
+    // When the manual destination is gone, scheduled cleanup runs. Keep failed deletions on record
+    // and increase the retry interval.
     const failing = fakeX({ me: user, failDelete: true });
     for (const [id, row] of x.rows) failing.rows.set(id, row);
     await cleanupWorkerSubscriptions(env, store(env), failing.deps);
@@ -588,7 +597,7 @@ describe("connecting with an X login", () => {
     expect(await store(env).cleanupCandidates()).not.toContain(user);
     await cleanupWorkerSubscriptions(env, store(env), x.deps);
     expect(x.rows.size).toBe(1);
-    // 接続を外したときの片付けは、間を待たない。
+    // Cleanup on disconnect bypasses the backoff.
     await releaseWorkerSubscriptions(env, store(env), user, x.deps);
     expect(x.rows.size).toBe(0);
     expect(await recorded(env, user)).toEqual([]);
@@ -629,7 +638,7 @@ describe("connecting with an X login", () => {
     });
 
     const env = connectEnv("2");
-    // 引数が合わなくても、始めたアプリが分かればアプリへ戻す。分からなければ、文字のページで断る。
+    // Return parameter errors to the initiating app if known. Otherwise show a text page.
     expect(appRedirect((await startLogin(env, x, "2", "poll", manager)).started)).toEqual({
       state: appState,
       error: "invalid_request",
@@ -673,7 +682,7 @@ describe("connecting with an X login", () => {
       state: appState,
       error: "rate_limited",
     });
-    // 上限に当たったら、ログインを始めない (書き込まない)。
+    // Rate-limited requests cannot start login or write to storage.
     expect(await stored(limited, "logins")).toBeUndefined();
     expect(x.calls).toHaveLength(0);
   });
@@ -693,7 +702,7 @@ describe("connecting with an X login", () => {
     expect(new URL(started.headers.get("Location") ?? "").host).toBe("x.com");
     expect(await started.text()).toBe("");
     expect(await stored(env, "logins")).toHaveLength(1);
-    // フォームの送信は、もう受けない。戻り先も GET だけ。
+    // Form submissions are no longer accepted. The callback also requires GET.
     for (const path of ["/connect", "/oauth/callback"]) {
       expect(
         (await handle(new Request(`https://worker.test${path}`, { method: "POST" }), env, x.deps))
@@ -725,7 +734,7 @@ describe("connecting with an X login", () => {
       expect.objectContaining({ x_login: false, connected_at: expect.any(String) }),
     );
 
-    // 同じ端末が X のログインでつなぎ直すと、つなぎ方と時刻が新しくなる。
+    // Reconnecting the device through X updates the pairing method and timestamp.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const login = await startLogin(env, x, user, "mention", manager);
     const back = appRedirect(
@@ -741,7 +750,7 @@ describe("connecting with an X login", () => {
       Date.parse(byCode?.connected_at ?? ""),
     );
 
-    // 記録するようになる前につないだルートは、どちらも分からない (null) と出す。
+    // Routes predating these records report both fields as unknown (null).
     const stub = env.PAIRING_ROUTES?.getByName("routes");
     if (!stub) throw new Error("Missing store");
     await runInDurableObject(stub, (_instance, state) => {
@@ -766,12 +775,12 @@ describe("connecting with an X login", () => {
     const managementHash = await toHex(`tpm_${"H".repeat(43)}`);
     const base = `x_user_id=2&types=mention&management_hash=${managementHash}`;
 
-    // Worker の知らない引数は、版の違いとしてアプリへ戻す。
+    // Report unknown parameters to the app as a version mismatch.
     expect(appRedirect(await open(`${base}&app_state=${appState}&extra=1`))).toEqual({
       state: appState,
       error: "invalid_request",
     });
-    // app_state が 2 つあるか、形が合わなければ、どのログインのものか分からないので戻さない。
+    // Never redirect if app_state is duplicated or malformed because the login is ambiguous.
     for (const query of [
       `${base}&extra=1&app_state=${appState}&app_state=${"T".repeat(43)}`,
       `${base}&extra=1&app_state=short`,
@@ -791,7 +800,7 @@ describe("connecting with an X login", () => {
       CONNECT_LIMITER: { limit: async () => ({ success: false }) },
     });
 
-    // ログインを始めたブラウザでなければ、上限を超えたことだけを返し、アプリへは戻さない。
+    // In another browser, report the rate limit without redirecting to the app.
     const stranger = await callback(
       limited,
       x,
@@ -801,14 +810,14 @@ describe("connecting with an X login", () => {
     expect(stranger.status).toBe(429);
     expect(stranger.headers.get("Location")).toBeNull();
 
-    // 始めたアプリが分からない戻りも、上限を超えたことだけを返す。
+    // If the initiating app is unknown, report only the rate limit.
     for (const query of ["code=x-code&state=short", `code=x-code&state=${"U".repeat(43)}`]) {
       const response = await callback(limited, x, query, "");
       expect(response.status).toBe(429);
       expect(response.headers.get("Location")).toBeNull();
     }
 
-    // X で許可しなかったことは、上限を超えていてもそのまま伝える (やり直し方が違う)。
+    // Report denial at X even when rate-limited because recovery differs.
     const refused = await startLogin(connectEnv(user), x, user, "mention", `tpm_${"L".repeat(43)}`);
     expect(
       appRedirect(
@@ -820,7 +829,7 @@ describe("connecting with an X login", () => {
     const response = await callback(limited, x, `code=x-code&state=${other.state}`, other.cookie);
     expect(appRedirect(response)).toEqual({ state: appState, error: "rate_limited" });
     expect(x.calls).toHaveLength(0);
-    // ログインは使い切り。上限が戻っても、同じ戻り先からはつながない。
+    // A spent login cannot be reused after the rate limit clears.
     expect(
       (await callback(connectEnv(user), x, `code=x-code&state=${other.state}`, other.cookie))
         .status,
@@ -840,17 +849,17 @@ describe("keeping Worker subscriptions in step with connections", () => {
     });
     await store(env).recordSubscriptions(user, ["100"]);
 
-    // 戻り先を開いただけ (本人を確かめる前) のログインでは、片付けを止めない。
+    // Opening the callback before identity verification must not block cleanup.
     const started = await startLogin(env, x, user, "reply", manager);
     expect((await store(env).takeLogin(started.state)).login).toBeDefined();
     expect(await store(env).cleanupCandidates()).toContain(user);
-    // 本人を確かめた後は、片付けで消さない。
+    // Protect subscriptions from cleanup after identity verification.
     expect(await store(env).startProcessing(started.state, Date.now() + 60_000)).toBe(true);
     await cleanupWorkerSubscriptions(env, store(env), x.deps);
     expect(x.rows.has("100")).toBe(true);
     await store(env).finishLogin(started.state);
 
-    // 片付けが消している間は、接続の処理を始めない。
+    // Do not start pairing during cleanup.
     const next = await startLogin(env, x, user, "reply", manager);
     await store(env).takeLogin(next.state);
     expect((await store(env).beginRelease(user, Date.now() + 60_000))?.ids).toEqual(["100"]);
@@ -944,7 +953,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     expect(
       appRedirect(await callback(env, x, `code=x-code&state=${login.state}`, login.cookie)),
     ).toEqual({ state: appState, error: "subscription_failed" });
-    // 作られた chat.received の購読は、記録にないまま X に残る。
+    // The chat.received subscription remains on X without a local record.
     expect([...x.rows.values()].map((row) => row.event_type)).toEqual(["chat.received"]);
     expect(await recorded(env, user)).toEqual([]);
 
@@ -952,7 +961,8 @@ describe("keeping Worker subscriptions in step with connections", () => {
     expect(await store(env).cleanupCandidates()).toContain(user);
     await cleanupWorkerSubscriptions(env, store(env), x.deps);
     expect(x.rows.size).toBe(0);
-    // 印を付けてから時間がたつまでは、後から一覧に出る購読のために印を残す。待つだけなので、失敗とは数えない。
+    // Keep the marker while waiting for X to list new subscriptions. Waiting does not count as
+    // failure.
     expect(await unsure(env, user)).toBe(true);
     const waiting = (
       await stored<Record<string, { failures: number; next: number }>>(env, "cleanup")
@@ -1021,7 +1031,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
       existing: [
         { event_type: "post.reply.create", tag: `${await ownTag(env)}-lost` },
         { event_type: "post.quote.create" },
-        // 同じ X アプリを使うほかの Worker が作った購読。
+        // Subscription created by another Worker using the same X app.
         { event_type: "post.mention.create", tag: "tweetbox-worker-connect-ffffffff-1234" },
       ],
     });
@@ -1043,7 +1053,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     const x = fakeX({ me: user, existing: [{ event_type: "post.reply.create" }] });
     await store(env).recordSubscriptions(manualUser, ["900"]);
     await store(env).recordSubscriptions(user, ["100"]);
-    // 始める位置を、手動の配送先のアカウント (先に記録した方) に固定する。
+    // Fix the start position at the first recorded account, which has a manual destination.
     vi.spyOn(Math, "random").mockReturnValue(0);
     await cleanupWorkerSubscriptions(env, store(env), x.deps, 1);
     vi.restoreAllMocks();
@@ -1073,12 +1083,12 @@ describe("keeping Worker subscriptions in step with connections", () => {
     const second = await startLogin(env, x, user, "mention", `tpm_${"9".repeat(43)}`);
     await store(env).takeLogin(first.state);
     await store(env).takeLogin(second.state);
-    // 印が切れる前に、戻しのために延ばす。
+    // Extend the marker before expiry for rollback.
     expect(await store(env).startProcessing(first.state, Date.now() + 1_000)).toBe(true);
     expect(await store(env).extendProcessing(first.state, Date.now() + 60_000)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 1_100));
     expect(await store(env).startProcessing(second.state, Date.now() + 60_000)).toBe(false);
-    // 切れた印は延ばさない (ほかの接続がもう始まっているかもしれない)。
+    // Never extend expired markers. Another connection might have started.
     await store(env).finishLogin(first.state);
     expect(await store(env).startProcessing(second.state, Date.now() + 1)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1104,7 +1114,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     });
     expect(made).toBe(false);
     expect(x.calls.some((call) => call.method === "DELETE")).toBe(false);
-    // 作ったものは記録に残り、使われていなければ片付けが消す。
+    // Keep new subscriptions on record so cleanup can delete unused ones.
     expect(await recorded(env, user)).toEqual(["1"]);
   });
 
@@ -1115,14 +1125,14 @@ describe("keeping Worker subscriptions in step with connections", () => {
       (await stored<Record<string, { failures: number; next: number }>>(env, "cleanup"))?.[user];
     await store(env).recordSubscriptions(user, ["100"]);
 
-    // 時間がなく送らなかったものは、失敗と数えず、5 分後にやり直す。
+    // Retry unsent requests five minutes later without counting them as failures.
     const idle = fakeX({ me: user, existing: [{ event_type: "post.reply.create" }] });
     await releaseWorkerSubscriptions(env, store(env), user, idle.deps, 0);
     expect(idle.calls).toHaveLength(0);
     expect((await backoff())?.failures).toBe(0);
     expect((await backoff())?.next).toBeLessThanOrEqual(Date.now() + 5 * 60_000);
 
-    // 送って時間切れになったものは、失敗と数える。
+    // Count timeouts on sent requests as failures.
     const silent = fakeX({
       me: user,
       existing: [{ event_type: "post.reply.create" }],
@@ -1131,7 +1141,8 @@ describe("keeping Worker subscriptions in step with connections", () => {
     await releaseWorkerSubscriptions(env, store(env), user, silent.deps);
     expect((await backoff())?.failures).toBe(1);
 
-    // 消し損ないと確かめの印の待ちが重なったら、早い方 (5 分後) にやり直す。
+    // When deletion fails while waiting for reconciliation, retry at the earlier time (five
+    // minutes).
     await store(env).markUnsure(user);
     const failing = fakeX({
       me: user,
@@ -1262,7 +1273,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
   });
 });
 
-/** Durable Object のメモリにある、接続のログインの許可の数。 */
+/** Number of connection login grants held in Durable Object memory. */
 async function heldGrants(env: Env): Promise<number> {
   const stub = env.PAIRING_ROUTES?.getByName("routes");
   if (!stub) throw new Error("Missing store");
@@ -1274,7 +1285,7 @@ async function heldGrants(env: Env): Promise<number> {
 }
 
 describe("connecting with DM message previews in one login", () => {
-  /** 本文の設定を、接続のログインの許可で始める (アプリが接続の直後に呼ぶ)。 */
+  /** Start DM preview setup with the login grant, as the app does immediately after pairing. */
   function startDMPreview(
     env: Env,
     x: ReturnType<typeof fakeX>,
@@ -1322,7 +1333,7 @@ describe("connecting with DM message previews in one login", () => {
     const back = appRedirect(
       await callback(env, x, `code=x-code&state=${login.state}`, login.cookie),
     );
-    // トークンはストレージに書かない。
+    // Never persist the token.
     const stub = env.PAIRING_ROUTES?.getByName("routes");
     if (!stub) throw new Error("Missing store");
     const saved = await runInDurableObject(stub, (_instance, state) =>
@@ -1331,7 +1342,7 @@ describe("connecting with DM message previews in one login", () => {
     expect(saved).not.toContain("user-token");
     const paired = await pairWithCode(env, x.deps, user, back.code ?? "", manager);
     expect(paired.status).toBe(204);
-    // 同じアカウントにルートを持つ、ほかの端末の管理キーでは使えない。
+    // Reject another device's management key even for a route on the same account.
     const other = `tpm_${"E".repeat(43)}`;
     const otherLogin = await startLogin(env, x, user, "mention", other);
     const otherBack = appRedirect(
@@ -1345,9 +1356,9 @@ describe("connecting with DM message previews in one login", () => {
     const started = await startDMPreview(env, x, manager, paired.route_id);
     expect(started.status).toBe(201);
     expect(await started.json()).toEqual({ authorized: true });
-    // 使い切り。
+    // Consume the grant once.
     expect((await startDMPreview(env, x, manager, paired.route_id)).status).toBe(410);
-    // 本文の設定では、トークンを交換し直さない。
+    // DM preview setup skips the second token exchange.
     expect(x.calls.filter((call) => call.path === "/2/oauth2/token")).toHaveLength(exchanges);
   });
 
@@ -1372,7 +1383,8 @@ describe("connecting with DM message previews in one login", () => {
     const manager = `tpm_${"K".repeat(43)}`;
     const env = connectEnv(user);
     const x = fakeX({ me: user });
-    // 他人が作ったリンク (見出しがない) や、ほかの管理キーの見出しでは、接続はできても、許可は持たない。
+    // An external link without a header or a different management key may allow pairing, but must
+    // not retain the grant.
     for (const headers of [{}, { "X-Tweetbox-Management-Key": `tpm_${"L".repeat(43)}` }]) {
       const login = await startLogin(env, x, user, "dm", manager, { dm_preview: "1" }, headers);
       const back = appRedirect(
@@ -1388,7 +1400,8 @@ describe("connecting with DM message previews in one login", () => {
     const manager = `tpm_${"M".repeat(43)}`;
     const env = connectEnv(user);
     const x = fakeX({ me: user });
-    // リンクの展開などで同じアカウントの /connect が開かれても、待っているログインが 3 つまでなら、本人のログインは続けられる。
+    // Link previews opening /connect for the same account leave the user's login intact with up to
+    // three pending logins.
     const owner = await startLogin(env, x, user, "mention", manager);
     await startLogin(env, x, user, "mention", `tpm_${"N".repeat(43)}`);
     await startLogin(env, x, user, "mention", `tpm_${"O".repeat(43)}`);
@@ -1396,7 +1409,7 @@ describe("connecting with DM message previews in one login", () => {
     expect(
       appRedirect(await callback(env, x, `code=x-code&state=${owner.state}`, owner.cookie)).code,
     ).toMatch(/^tpc_/);
-    // 4 つ目で、いちばん古いものが外れる。外れたログインで戻ると、Tweetbox からやり直してもらう。
+    // The fourth evicts the oldest. Its callback asks the user to start again from Tweetbox.
     const evicted = await startLogin(env, x, user, "mention", manager);
     for (const key of ["P", "R", "S"])
       await startLogin(env, x, user, "mention", `tpm_${key.repeat(43)}`);
@@ -1409,7 +1422,7 @@ describe("connecting with DM message previews in one login", () => {
     const user = "6464646464646464646";
     const manager = `tpm_${"G".repeat(43)}`;
     const env = connectEnv(user);
-    // ほかのアカウントでログインした。
+    // The user logged in with a different account.
     const stranger = fakeX({ me: "9" });
     const wrong = await startLogin(
       env,
@@ -1426,7 +1439,7 @@ describe("connecting with DM message previews in one login", () => {
       appRedirect(await callback(env, stranger, `code=x-code&state=${wrong.state}`, wrong.cookie))
         .error,
     ).toBe("wrong_account");
-    // 購読を作れなかった。
+    // Subscription creation failed.
     const failing = fakeX({ me: user, failCreate: "dm.received" });
     const failed = await startLogin(
       env,
@@ -1443,7 +1456,7 @@ describe("connecting with DM message previews in one login", () => {
       appRedirect(await callback(env, failing, `code=x-code&state=${failed.state}`, failed.cookie))
         .error,
     ).toBe("subscription_failed");
-    // 本人が許可しなかった。
+    // The user denied access.
     const denied = await startLogin(
       env,
       failing,

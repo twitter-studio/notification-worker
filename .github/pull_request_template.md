@@ -1,17 +1,17 @@
-## 関連する Issue
+## Related issue
 
 Closes #
 
-## 変えたこと
+## Changes
 
-## 確かめたこと
+## Verification
 
-<!-- 実行したコマンドと結果。動かしていないチェックは、動かしていないと書く。 -->
+<!-- List the commands you ran and their results. Identify any checks you did not run. -->
 
-## レビュー
+## Reviews
 
-- 独立したレビュー:
-- セキュリティのレビュー (認証、トークン、APNs、Webhook、個人情報に関わるとき):
-- GitHub の Codex のレビュー:
+- Independent review
+- Security review for changes involving authentication, tokens, APNs, webhooks, or personal data
+- Codex review on GitHub
 
-## 残っていること
+## Remaining work

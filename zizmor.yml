@@ -2,5 +2,5 @@ rules:
   unpinned-uses:
     config:
       policies:
-        # 外部の Action と Docker のイメージは、すべて完全な hash で固定する (タグやブランチは書き換えられるため)。
+        # Pin external actions and Docker images by full hash because tags and branches can move.
         "*": hash-pin

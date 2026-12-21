@@ -10,7 +10,7 @@ const event = {
 } as const;
 const enabled = () => testEnv({ ENABLE_X_ACTIVITY: "true" });
 async function job() {
-  // 試験の環境 (vitest.config.ts) は、手で配送先を設定した形で X_USER_ID を置いている。
+  // vitest.config.ts sets X_USER_ID for a manual destination.
   const recipient = enabled().X_USER_ID ?? "";
   return XJobSchema.parse({
     event: {
@@ -25,8 +25,8 @@ function message(body: unknown, attempts = 1) {
   return { body, attempts, ack: vi.fn(), retry: vi.fn() };
 }
 
-describe("Xイベントの永続Queueからの配信", () => {
-  it("配送前にプレビューを切ると、待機中のフォロー通知もユーザー名だけで送る", async () => {
+describe("delivery from the persistent X event queue", () => {
+  it("sends queued follow notifications with just the username if previews are disabled before delivery", async () => {
     const input = await job();
     const { event_id, occurred_at } = input.event;
     const follow = { type: "follow", event_id, occurred_at, follower_username: "example" };
@@ -34,7 +34,7 @@ describe("Xイベントの永続Queueからの配信", () => {
       ...input,
       event: {
         ...follow,
-        follower_name: "表示名",
+        follower_name: "Display Name",
         follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg",
       },
     });
@@ -51,25 +51,25 @@ describe("Xイベントの永続Queueからの配信", () => {
     expect(relay.sent.map(({ body }) => body)).toEqual([follow]);
     expect(item.ack).toHaveBeenCalledOnce();
   });
-  it("フォロー元のプロフィールは有効なユーザー名付きのフォローだけに許す", async () => {
+  it("allows follower profile data only on follow events with a valid username", async () => {
     const input = await job();
     const { event_id, occurred_at } = input.event;
     const follow = { type: "follow", event_id, occurred_at };
     const username = { follower_username: "example" };
-    const name = { follower_name: "表示名" };
+    const name = { follower_name: "Display Name" };
     const image = { follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg" };
     for (const invalid of [
       { ...input.event, ...username, ...name, ...image },
       { ...follow, ...name },
       { ...follow, ...image },
-      { ...follow, ...username, follower_name: "方向\u202E制御" },
+      { ...follow, ...username, follower_name: "direction\u202Econtrol" },
       { ...follow, ...username, follower_image: `${image.follower_image}#anchor` },
     ]) {
       expect(XJobSchema.safeParse({ ...input, event: invalid }).success).toBe(false);
     }
   });
   it.each([1, 2])(
-    "旧中継の 422 を %s 回受けたら表示名と画像、ユーザー名の順に省く",
+    "drops the name and avatar, then the username, after %s legacy relay 422 responses",
     async (count) => {
       const input = await job();
       const { event_id, occurred_at } = input.event;
@@ -77,7 +77,7 @@ describe("Xイベントの永続Queueからの配信", () => {
       const username = { ...follow, follower_username: "example" };
       const profile = {
         ...username,
-        follower_name: "表示名",
+        follower_name: "Display Name",
         follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg",
       };
       const relay = fakeRelay([
@@ -106,16 +106,19 @@ describe("Xイベントの永続Queueからの配信", () => {
       expect(item.retry).not.toHaveBeenCalled();
     },
   );
-  it.each(["accepted", "duplicate"])("中継の%sを受けた後だけackする", async (status) => {
-    const relay = fakeRelay([Response.json({ status }, { status: 202 })]);
-    const input = await job();
-    const item = message(input);
-    await handleXQueue([item], enabled(), relay.deps);
-    expect(item.ack).toHaveBeenCalledOnce();
-    expect(item.retry).not.toHaveBeenCalled();
-    expect(relay.sent[0]?.body).toEqual(input.event);
-  });
-  it("長い待機は縮めず、送り先の誤りや中継のほかの断りも成功としてackしない", async () => {
+  it.each(["accepted", "duplicate"])(
+    "acknowledges only after the relay responds with %s",
+    async (status) => {
+      const relay = fakeRelay([Response.json({ status }, { status: 202 })]);
+      const input = await job();
+      const item = message(input);
+      await handleXQueue([item], enabled(), relay.deps);
+      expect(item.ack).toHaveBeenCalledOnce();
+      expect(item.retry).not.toHaveBeenCalled();
+      expect(relay.sent[0]?.body).toEqual(input.event);
+    },
+  );
+  it("preserves long delays and does not acknowledge misrouting or other relay rejections as success", async () => {
     for (const status of [200, 204, 302, 403, 404, 429, 501, 503, 520]) {
       const relay = fakeRelay([new Response(null, { status, headers: { "Retry-After": "3600" } })]);
       const item = message(await job());
@@ -126,15 +129,18 @@ describe("Xイベントの永続Queueからの配信", () => {
       });
     }
   });
-  it.each([400, 413, 415, 422])("中継の%sは1回だけ送り、やり直さずに捨てる", async (status) => {
-    const relay = fakeRelay([new Response(null, { status })]);
-    const item = message(await job());
-    await handleXQueue([item], enabled(), relay.deps);
-    expect(relay.sent).toHaveLength(1);
-    expect(item.ack).toHaveBeenCalledOnce();
-    expect(item.retry).not.toHaveBeenCalled();
-  });
-  it("中継の401は1回だけ送り、やり直さずに捨てる", async () => {
+  it.each([400, 413, 415, 422])(
+    "drops the job after a single relay %s without retrying",
+    async (status) => {
+      const relay = fakeRelay([new Response(null, { status })]);
+      const item = message(await job());
+      await handleXQueue([item], enabled(), relay.deps);
+      expect(relay.sent).toHaveLength(1);
+      expect(item.ack).toHaveBeenCalledOnce();
+      expect(item.retry).not.toHaveBeenCalled();
+    },
+  );
+  it("drops the job after a single relay 401 without retrying", async () => {
     const relay = fakeRelay([new Response(null, { status: 401 })]);
     const item = message(await job());
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -156,7 +162,7 @@ describe("Xイベントの永続Queueからの配信", () => {
       errors.mockRestore();
     }
   });
-  it("上限で破棄し、無限に再送しない", async () => {
+  it("drops the job at the retry limit", async () => {
     const relay = fakeRelay([new Response(null, { status: 404 })]);
     const item = message(await job(), 6);
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -176,7 +182,7 @@ describe("Xイベントの永続Queueからの配信", () => {
       errors.mockRestore();
     }
   });
-  it("無効・不正・古い・未来・別アカウントへの変更後のjobは送らない", async () => {
+  it("skips disabled, invalid, stale, future, and reassigned jobs", async () => {
     const input = await job();
     const old = {
       ...input,
@@ -206,7 +212,7 @@ describe("Xイベントの永続Queueからの配信", () => {
         await handleXQueue([item], environment, relay.deps);
         expect(item.ack).toHaveBeenCalledOnce();
         expect(item.retry).not.toHaveBeenCalled();
-        // 監視は、console.error に出る破棄の理由と attention_count で気づく (ops/README.md)。
+        // Monitoring uses the discard reason in console.error and attention_count (ops/README.md).
         expect(errors).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ stage: "discarded", reason, attention_count: 1 }),
         );
@@ -216,7 +222,7 @@ describe("Xイベントの永続Queueからの配信", () => {
       errors.mockRestore();
     }
   });
-  it("イベントIDは種類や時刻に依存せず、鍵と本人とツイートで変わる", async () => {
+  it("derives the event ID from the key, user and post independently of event type or time", async () => {
     const first = await xEventID(enabled().X_EVENT_ID_SECRET, "111", event);
     expect(
       await xEventID(enabled().X_EVENT_ID_SECRET, "111", {
@@ -235,7 +241,7 @@ describe("Xイベントの永続Queueからの配信", () => {
       expect(id).not.toBe(first);
     expect(first).toMatch(/^x2_[A-Za-z0-9_-]{43}$/);
   });
-  it("切り替え前のjobを新しい通知として送り直さない", async () => {
+  it("does not resend pre-cutover jobs as new notifications", async () => {
     const input = await job();
     const relay = fakeRelay();
     const item = message({ ...input, event: { ...input.event, event_id: `x1_${"A".repeat(43)}` } });
@@ -244,7 +250,7 @@ describe("Xイベントの永続Queueからの配信", () => {
     expect(item.retry).not.toHaveBeenCalled();
     expect(relay.sent).toEqual([]);
   });
-  it("誤設定は入力値を出さず、成功にせず再送する", async () => {
+  it("retries configuration failures without logging inputs or reporting success", async () => {
     const relay = fakeRelay();
     const item = message(await job());
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});

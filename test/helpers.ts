@@ -1,12 +1,12 @@
 import { env } from "cloudflare:workers";
 import { handle } from "../src/app";
 
-/** テストの環境 (vitest.config.ts の値)。`overrides` で一部を変える。 */
+/** Use vitest.config.ts bindings unless replaced by `overrides`. */
 export function testEnv(overrides: Partial<Env> = {}): Env {
   return { ...env, CONNECT_LIMITER: { limit: async () => ({ success: true }) }, ...overrides };
 }
 
-/** 模擬の Webhook の署名のヘッダー。 */
+/** Signature headers for mock webhooks. */
 export async function signedHeaders(
   body: string | Uint8Array,
   options: { secret?: string; timestamp?: number } = {},
@@ -41,8 +41,8 @@ type Sent = {
 };
 
 /**
- * 中継の API の代わり。送られた要求を記録し、`responses` を順に返す (足りなければ 202 の accepted)。
- * `Error` を入れると、つながらなかったことにする。
+ * Fake relay that records requests and returns responses in order, then 202 accepted. Supply an
+ * Error to simulate a network failure.
  */
 export function fakeRelay(responses: (Response | Error)[] = []) {
   const sent: Sent[] = [];
@@ -81,7 +81,7 @@ export function mockEvent(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** 模擬の Webhook を送る。 */
+/** Send a mock webhook. */
 export async function postMock(
   payload: unknown,
   options: {

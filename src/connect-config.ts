@@ -5,14 +5,20 @@ import { XUserID } from "./x-activity";
 
 declare global {
   interface Env {
-    /** `/connect`、`/setup`、`/oauth/callback` と `/v1/pairing` 配下の回数を、接続元ごとに絞る Rate Limiting の binding。配置ごとに namespace の ID が要るので任意にする。 */
+    /**
+     * Rate-limit /connect, /setup, /oauth/callback, and /v1/pairing routes by source. The binding
+     * is optional because each deployment needs its own namespace ID.
+     */
     CONNECT_LIMITER?: RateLimit;
-    /** 任意。ボタンの配置の画面が vars をどれも必須の欄にするので、設定に置かない (#59)。 */
+    /**
+     * Omit this optional variable from the config because the deployment form requires every
+     * variable (#59).
+     */
     X_WEBHOOK_ID?: string;
   }
 }
 
-/** X でログインして、この Worker の Webhook を用意する (`/setup`) ための設定。 */
+/** Configuration for X login and webhook registration at /setup. */
 export type SetupConfig = {
   clientID: string;
   clientSecret: string;
@@ -26,9 +32,9 @@ export type ConnectConfig = SetupConfig & { webhookID: string };
 export const WebhookID = /^[0-9]{1,19}$/;
 
 /**
- * `/setup` と `/connect` に共通の設定。どれかが欠けていれば undefined で、どちらの入口も見せない。
- * `ENABLE_X_ACTIVITY` が "true" でなければ使わない (Webhook を受けられない Worker では X の CRC に答えられず、購読を作っても
- * 課金だけが進む)。
+ * Return undefined to hide /setup and /connect whenever a setting is missing. Require
+ * ENABLE_X_ACTIVITY to be "true". A Worker that cannot receive webhooks cannot answer X's CRC
+ * challenges and would incur subscription charges without receiving events.
  */
 export function setupConfig(env: Env): SetupConfig | undefined {
   const allowed = new Set(
@@ -54,8 +60,9 @@ export function setupConfig(env: Env): SetupConfig | undefined {
 }
 
 /**
- * X でログインして接続するための設定。Webhook の ID は、`X_WEBHOOK_ID` を置いていればその値、なければ `/setup` で用意して
- * 保存した値を使う。どれかが欠けていれば undefined で、`/connect` を見せず、接続コードの経路だけを使う。
+ * For X login, prefer X_WEBHOOK_ID when set and otherwise use the ID saved by /setup. If any
+ * setting is missing, return undefined to hide /connect and leave only the pairing code flow
+ * available.
  */
 export async function connectConfig(
   env: Env,

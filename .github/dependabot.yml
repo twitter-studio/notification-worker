@@ -6,7 +6,7 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-    # CodeQL の init と analyze は同じ版で動かす必要があるため、一緒に更新する。
+    # Update CodeQL init and analyze together to keep their versions in sync.
     groups:
       codeql:
         patterns:
@@ -28,10 +28,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # 公開されたばかりの版は、乗っ取られた版だった場合に気づく間がないので、数日待つ。
+    # Allow time to detect compromised releases before upgrading.
     cooldown:
       default-days: 3
-    # wrangler と Cloudflare のテストのプラグインは、同じ頃の workerd を前提に版がそろっているので、1 つの PR で上げる。
+    # Update Wrangler and the Cloudflare test plugin together because they target compatible versions of workerd.
     groups:
       cloudflare:
         patterns:

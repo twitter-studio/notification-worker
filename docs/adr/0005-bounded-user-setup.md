@@ -1,35 +1,35 @@
-# ADR-0005: 初回接続を期限付き購読と回復用台帳で行う
+# ADR-0005 — Initial pairing with expiring subscriptions and a recovery ledger
 
-2026-11-10、通常のセットアップは [ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md) と [アプリからの接続](../../ops/production-setup.md) に置き換えました。この ADR は以前の判断の記録です。旧 CLI は削除済みです。
+On 2026-11-10, [ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md) and [in-app pairing](../../ops/production-setup.md) superseded the normal setup procedure described here. This ADR preserves the earlier decision. The old CLI has been removed.
 
-Status: Accepted / 2026-11-05。対象: [USER-002 #13](https://github.com/twitter-studio/notification-worker/issues/13)。設計書の本人認可とBYO構成を具体化する。通知のAPI契約・イベント正規化は変更しない。
+Status: Accepted / 2026-11-05. Applies to [USER-002 #13](https://github.com/twitter-studio/notification-worker/issues/13). Specifies user authorization and the bring-your-own (BYO) configuration in the design. The notification API contract and event normalization remain unchanged.
 
-## 背景
+## Context
 
-初回接続には利用者のX・Cloudflare・中継資格情報が関わる。OAuthだけでは本人一致・CRC・購読解除を確認できない。購読作成の応答喪失やプロセス停止でも、新規作成を繰り返して無期限の購読を残さない手段が必要。
+Initial pairing involves the user's X, Cloudflare, and relay credentials. OAuth alone cannot verify account identity, CRC, or successful unsubscription. A lost creation response or interrupted process must not cause repeated creation attempts that leave subscriptions running indefinitely.
 
-## 判断
+## Decision
 
-ローカルのNode CLIをplan/run/recoverに分ける。Cloudflareの作成・配置・秘密保存は扱わない。保護したGitHub Environmentによる配置とその権限管理はOPS-003へ分離する。既存Webhookの照合とCRC再検証だけを行い、アプリ・Webhookの発行、課金設定、規約同意は自動化しない。
+Divide the local Node CLI into plan, run, and recover. Exclude Cloudflare provisioning, deployment, and secret storage. OPS-003 covers deployment through protected GitHub Environments and its permissions. Limit webhook management to matching existing webhooks and reverifying CRC. Leave app and webhook creation, billing configuration, and acceptance of terms to the owner.
 
-runは専用アプリ、最小scope、同じClient IDで得たtoken、本人一致、残高、期限付きの所有者承認を確認する。購読は本人宛てmention/reply各1つ、明示期限30分。各通常要求で承認・token期限を再確認し、購読期限もその範囲内に収める。対象本人に既存購読がある場合は拒否する。他の管理操作を並行させない。App-only BearerのClient IDをAPIで直接証明するものではないため、同一専用アプリの資格情報を所有者が用意し、Webhook登録の照合で取り違えを検出する。
+The run step checks for a dedicated app, minimal scopes, tokens issued under the same client ID, matching account identity, available credit, and time-limited owner approval. Create one mention subscription and one reply subscription addressed to the owner, both with explicit 30-minute expirations. Recheck approval and token expiry before every normal request. Keep subscription expiry within both windows. Refuse to proceed if the owner already has subscriptions. Prevent concurrent management operations. The API cannot directly prove an app-only bearer token's client ID here. The owner supplies credentials from the same dedicated app, and webhook registration checks help detect mix-ups.
 
-要求前に累積数を0600の台帳へ原子的に保存し、通常12回・解除を含め20回を超えない。単一ディレクトリの排他lockを使う。作成前に予定とtagを保存し、応答不明でもtag・本人・Webhook・種類の一致から今回の購読を発見する。recoverは新規作成や期限延長をせず、同じ台帳の残りの上限内で解除と不在確認だけを続ける。保存失敗時に台帳を更新せず追加通信する経路は作らない。
+Before each request, atomically save the cumulative count in a mode `0600` ledger. Cap normal requests at 12 and all requests including cleanup at 20. Use an exclusive lock in a single directory. Record the plan and tag before creation. If the response is lost, match the tag, account, webhook, and type to identify subscriptions from this run. Recovery uses the remaining budget in the same ledger only for removal and verification of absence. It never creates or extends subscriptions. A ledger write failure must prevent additional network requests.
 
-期限、Ctrl-C、通常の失敗で解除する。強制終了や障害では解除を保証できず、期限と手動回復が必要。一覧に続きがある場合は全件確認済みとしない。CLIの成功とは今回の購読不在を確認したことだけで、Worker停止・APNs到達・支出上限の保証ではない。終了後の入口無効化とQueue空の確認は運用手順に含める。
+Unsubscribe on expiry, Ctrl-C, or ordinary failure. Forced termination or outages can prevent cleanup, so expiration and manual recovery remain necessary. More pages in a listing mean verification is incomplete. CLI success establishes only that this run's subscriptions are gone. Check Worker shutdown, APNs delivery, and spending limits separately. Include endpoint shutdown and queue drain checks in the operating procedure.
 
-## 制約と検証
+## Constraints and verification
 
-本人tokenにoffline.accessを追加せず、無期限運用や自動更新を実装しない。期限切れが購読解除を意味するとは仮定しない。クレジット残高を取得してもConsoleの支出上限と自動チャージ設定は確認できない。承認ファイルは本人の確認記録であり、独立したアクセス制御ではない。第三者の配信イベント数をAPI要求数の上限で制限できない。
+The original design omitted offline.access from the user's token and provided neither indefinite operation nor automatic renewal. Never assume that expiration implies unsubscription. A credit balance does not reveal console spending caps or automatic top-up settings. The approval file documents the owner's confirmation and provides no independent access control. A request limit cannot bound the number of delivery events triggered by third parties.
 
-HTTPの送信先・サイズ・timeout・リダイレクトを制限し、公開出力には固定状態と件数・期限だけを残す。本人ID・Webhook ID・秘密・応答本文はログへ出さない。台帳の手動削除による上限リセットは認めない。手順・一次資料・回復条件は [セットアップ手順](../../ops/setup.md) に置く。実X接続は別の範囲承認後のゲートとする。
+Limit HTTP destinations, sizes, timeouts, and redirects. Restrict public output to fixed states, counts, and deadlines. Keep owner IDs, webhook IDs, secrets, and response bodies out of logs. Never reset the budget by deleting the ledger manually. The [setup guide](../../ops/setup.md) records procedures, primary sources, and recovery conditions. A live X connection requires separate scope approval.
 
-## 継続利用の購読管理
+## Ongoing subscription management
 
-期限付き・継続購読の CLI は #47 で廃止しました。現在はアプリが Worker で本人を認可し、選んだ種類の購読を用意します。接続解除時は Worker が作った購読だけを片付けます。以前に手動作成した購読は保護します。
+Issue #47 retired the CLI for time-limited and ongoing subscriptions. The app now authorizes the user through the Worker and sets up the selected subscriptions. On disconnection, the Worker cleans up only subscriptions it created and preserves preexisting manual subscriptions.
 
-## OAuth許可の継続
+## Maintaining OAuth authorization
 
-接続後のWebhook配信にも期限内の本人トークンが必要との報告を受け、接続時に `offline.access` を要求する。更新用トークンを利用者のDurable Objectに保存してCronで期限前に更新する。保存・削除・失敗時の手順はREADMEの「Xの認可を期限前に更新する」を参照する。アクセストークンは永続化せず、運営の中継にも資格情報を渡さない。購読の作り直しではなく認可を維持する。旧来の「接続時だけ本人トークンを使う」という前提を変更する。
+Following reports that webhook delivery still requires a valid user token after pairing, request `offline.access` at connection time. Store the refresh token in the user's Durable Object and use cron to renew it before expiry. See [Renew X authorization before expiry](../../README.md#renew-x-authorization-before-expiry) for storage, deletion, and failure handling. Never persist access tokens or pass credentials to the operator's relay. Maintain authorization without recreating subscriptions. This revises the earlier assumption that user tokens were needed only during pairing.
 
-更新用トークンが無効と判定されたときは、トークンを削除して利用者単位で再認可の要否と既存の配送先に必要な権限名を保持する（#112）。同じ利用者の各端末へは管理キーで認証した設定の応答で必要な場合だけ `reauthorization_required: true` を伝える。認可を保存し直したとき、または未使用の認可を整理したときにこの状態を解消する。障害調査のログは HTTP ステータスと定義済みのエラー分類に限定する。
+If a refresh token proves invalid, delete it. Keep a per-user reauthorization flag and the scope names required by existing destinations (#112). Return `reauthorization_required: true` to each device for that user only when necessary, in the settings response authenticated with the management key. Clear this state after saving a new grant or cleaning up an unused grant. Limit diagnostic logs to the HTTP status and predefined error classifications.

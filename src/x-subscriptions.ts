@@ -8,10 +8,16 @@ import type { RelayDeps } from "./relay";
 type NotificationType = (typeof X_NOTIFICATION_TYPES)[number];
 type Store = NonNullable<ReturnType<typeof pairingStore>>;
 
-/** X の購読の 1 つ。`direction` は OpenAPI の `filter.direction` で送る (概要は、`filter.qualifiers.direction` と同じものとしている)。 */
+/**
+ * One X subscription. Send direction in OpenAPI's `filter.direction`. The overview treats
+ * `filter.qualifiers.direction` as equivalent.
+ */
 type Spec = { event_type: string; direction?: "inbound" };
 
-/** 通知の種類ごとに要る X の購読。DM は従来の DM と X Chat を別々に購読する。 */
+/**
+ * Subscriptions by notification type. DMs require separate subscriptions for classic DMs and X
+ * Chat.
+ */
 const specs: Record<NotificationType, Spec[]> = {
   mention: [{ event_type: "post.mention.create" }],
   reply: [{ event_type: "post.reply.create" }],
@@ -23,23 +29,23 @@ const specs: Record<NotificationType, Spec[]> = {
 };
 
 /**
- * Worker が作った購読に付ける tag の頭。後ろに Worker の印と試みごとの印を付ける (`tweetbox-worker-connect-<Worker>-<試み>`)。
- * 記録をなくしても一覧からこの Worker が作ったものを見分けられ (同じ X アプリを使うほかの Worker の購読には触れない)、
- * 結果の分からない作成を拾い直すときに、今回の試みのものだけを拾える。
+ * Append Worker and attempt IDs to form `tweetbox-worker-connect-<worker>-<attempt>`. This
+ * identifies our subscriptions after record loss without touching other Workers on the same X app.
+ * It also isolates this attempt when recovering from an unknown creation outcome.
  */
 export const workerTag = "tweetbox-worker-connect";
 
-/** この Worker が作った購読の tag の頭。 */
+/** Tag prefix for subscriptions created by this Worker. */
 function workerPrefix(workerID: string): string {
   return `${workerTag}-${workerID}-`;
 }
 
-/** 外への要求を 1 回で打ち切る時間。 */
+/** Timeout for each outbound request. */
 const callTimeout = 10_000;
 
 /**
- * 選んだ種類の購読に要る scope。`users.read` は本人の ID を確かめるために常に要る。
- * `offline.access` は Webhook の許可を期限前に更新するために必要。
+ * Scopes for the selected subscriptions. Always include users.read for identity verification and
+ * offline.access to refresh webhook authorization before expiry.
  */
 export function scopesFor(types: readonly NotificationType[]): string[] {
   const scopes = new Set(["tweet.read", "users.read", "offline.access"]);
@@ -49,7 +55,7 @@ export function scopesFor(types: readonly NotificationType[]): string[] {
 }
 
 const api = "https://api.x.com";
-/** DELETE のパスに入れる値なので、`..` などでほかのパスへ飛ばないよう、形を決めて受ける。 */
+/** Limit the ID format so values such as `..` cannot redirect DELETE requests to another path. */
 const SubscriptionID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const Row = z.object({
   subscription_id: SubscriptionID,
@@ -74,7 +80,7 @@ const Created = z.object({
 });
 const Deleted = z.object({ data: z.object({ deleted: z.literal(true) }) });
 
-/** X の応答を、読む前に大きさを絞って JSON で読む。読めなければ undefined。 */
+/** Limit the X response size before parsing JSON. Return undefined for an unreadable response. */
 export async function readJSON(response: Response, limit = 65_536): Promise<unknown> {
   const body = await readBody(response, limit).catch(() => undefined);
   if (body === undefined || body.length === 0) return undefined;
@@ -86,8 +92,9 @@ export async function readJSON(response: Response, limit = 65_536): Promise<unkn
 }
 
 /**
- * X の API を呼ぶ。1 回 10 秒で打ち切り、`deadline` を過ぎたら呼ばない (処理中の印や、片付けの印の期限の中で終える)。
- * Workers の fetch は redirect の "error" を受け付けない。"manual" にし、3xx は状態コードの確かめで失敗にする (#33 と同じ)。
+ * Limit X API calls to ten seconds each. Stop at the deadline to stay within the processing or
+ * cleanup window. Workers fetch does not support redirect mode "error", so use "manual" and reject
+ * 3xx responses (#33).
  */
 async function call(
   deps: RelayDeps,
@@ -117,7 +124,10 @@ function direction(row: Subscription): unknown {
   return row.filter?.direction ?? row.filter?.qualifiers?.direction;
 }
 
-/** 選んだ種類を、その購読がそのまま受け取れるか。向き以外で絞った購読 (投稿の ID など) は、受け取れないものとする。 */
+/**
+ * Does the subscription cover the selected event type? Extra filters beyond direction, such as a
+ * post ID, restrict coverage.
+ */
 function covers(row: Subscription, spec: Spec): boolean {
   return (
     row.event_type === spec.event_type &&
@@ -127,7 +137,8 @@ function covers(row: Subscription, spec: Spec): boolean {
 }
 
 /**
- * そのアカウントの購読を、すべてのページから読む。`webhookID` を渡せば、その Webhook のものに絞る。読めなければ undefined。
+ * Read all pages of the account's subscriptions. Optionally filter by webhookID. Return undefined
+ * on read failure.
  */
 async function listSubscriptions(
   recipient: string,
@@ -138,7 +149,7 @@ async function listSubscriptions(
   const { webhookID, deadline } = options;
   const rows: Subscription[] = [];
   const query = new URLSearchParams({ max_results: "100", user_id: recipient });
-  // 購読の上限 (1,500) を 100 件ずつ読んでも足りる回数に絞る。
+  // Allow enough 100-item pages to cover the 1,500-subscription limit.
   for (let page = 0; page < 16; page += 1) {
     const response = await call(deps, "GET", `/2/activity/subscriptions?${query}`, bearer, {
       deadline,
@@ -163,7 +174,7 @@ async function listSubscriptions(
   return undefined;
 }
 
-/** この Worker が作った購読 (tag が `workerPrefix` で始まる) の ID。 */
+/** IDs of this Worker's subscriptions (tags starting with workerPrefix). */
 function workerRows(rows: readonly Subscription[], workerID: string): string[] {
   return rows
     .filter((row) => row.tag?.startsWith(workerPrefix(workerID)) === true)
@@ -171,11 +182,13 @@ function workerRows(rows: readonly Subscription[], workerID: string): string[] {
 }
 
 /**
- * 選んだ種類の購読のうち、まだないものを本人のトークンで作り、作ったらすぐ記録する (後で失敗しても、記録のない購読を残さない)。
- * 持ち主が手で作った購読はそのまま使い、記録しない。Worker の tag の購読は、前に作って記録をなくしたもの、
- * またはほかの端末の接続が作ったものとして記録し直す (接続したルートがあれば、片付けでは消さない)。
- * 途中で失敗したら、今回作ったものを消して false を返す。消せなかったものは記録に残り、定期の処理で片付ける。
- * 期限は付けない (購読は消すまで続く)。期限のある購読が既にあれば、それを使う (手順書に書く)。
+ * Use the user's token to create missing subscriptions. Record each one immediately so later
+ * failures cannot leave untracked subscriptions. Reuse manual subscriptions without recording them.
+ * Recover subscriptions with this Worker's tag even if a record was lost or another device created
+ * them. Paired routes protect them from cleanup.
+ * On failure, roll back only this attempt's creations and return false. Scheduled cleanup retries
+ * failed deletions. New subscriptions have no expiry. Reuse existing time-limited subscriptions as
+ * documented.
  */
 export async function ensureSubscriptions(options: {
   store: Store;
@@ -187,7 +200,7 @@ export async function ensureSubscriptions(options: {
   workerID: string;
   attempt: string;
   deadline: number;
-  /** 戻しを始める前に、処理中の印をこの時刻まで延ばす。印が切れていて延ばせなければ false。 */
+  /** Extend processing until this time before rollback. Return false if the marker has expired. */
   extendLease: (until: number) => Promise<boolean>;
   deps: RelayDeps;
 }): Promise<boolean> {
@@ -203,10 +216,11 @@ export async function ensureSubscriptions(options: {
     await store.recordSubscriptions(recipient, workerRows(existing, workerID));
     for (const spec of [...new Set(types)].flatMap((type) => specs[type])) {
       if (existing.some((row) => covers(row, spec))) continue;
-      // 締め切りの後は送らない。送っていないので、作られていないと分かる。
+      // Skip requests after the deadline. An unsent request cannot have created anything.
       if (Date.now() >= deadline) throw new Error("deadline");
-      // 作る前に、確かめの印を残す。要求を送った後に処理が打ち切られても (アプリを閉じて接続が切れたなど)、
-      // 定期の処理が一覧で探して記録に取り込める。印は片付けが一覧を読んだときに外す (処理中の接続がないと分かっているとき)。
+      // Mark the account for reconciliation before creating a subscription. If the request is
+      // interrupted, scheduled cleanup can recover it from the list. Only clear the marker during
+      // cleanup when no connection is in progress.
       if (!marked) {
         await store.markUnsure(recipient);
         marked = true;
@@ -231,11 +245,12 @@ export async function ensureSubscriptions(options: {
         await store.recordSubscriptions(recipient, [parsed.data.data.subscription.subscription_id]);
         continue;
       }
-      // 409 のほかの 4xx は、作られなかったと分かる。
+      // Any 4xx other than 409 confirms creation failed.
       if (status !== undefined && status >= 400 && status < 500 && status !== 409)
         throw new Error("create");
-      // 結果が分からない (応答がない、2xx で読めない、3xx、5xx) か、同じ購読が既にある (409)。一覧し直して確かめる。
-      // 今回作ったものとして拾うのは、今回の試みの tag の購読だけ (ほかの端末の接続が作った購読を、戻すときに消さない)。
+      // Recheck the list after an unknown outcome (no response, unreadable 2xx, 3xx, or 5xx) or a
+      // conflict (409). Only claim this attempt's tag for rollback so another device's subscription
+      // survives.
       const again = await list();
       if (again !== undefined) {
         for (const row of again)
@@ -245,16 +260,17 @@ export async function ensureSubscriptions(options: {
         existing = again;
         if (again.some((row) => covers(row, spec))) continue;
       }
-      // 作られたかどうか分からないまま終わる。一覧に後から出てくることがあるので、確かめの印のとおり、定期の処理が探す。
+      // Creation is still uncertain. The list may update later, so let scheduled cleanup reconcile
+      // it.
       throw new Error("create");
     }
     return true;
   } catch {
-    // 戻すときは、作るのに使えた本人のトークンで消す (App-only の Bearer で消せるかは、まだ確かめていない)。
-    // 締め切りは付けない (締め切りで打ち切った後も、作ったものは消しておく)。処理中の印が切れた後なら、片付けと同じ ID を
-    // 消し合うことがあるが、どちらも消すだけなので害はない。印は、消し終えるまで延ばしておく。
-    // 印が切れていたら消さない。同じアカウントのほかの接続が、これから消す購読を使い始めているかもしれない。
-    // 作ったものは記録に残っているので、使われていなければ片付けが消す。
+    // Roll back using the user's token that created the subscriptions. App-only deletion remains
+    // unverified. Ignore the creation deadline during rollback and extend the processing marker
+    // while deleting. Duplicate deletes by cleanup are harmless.
+    // Skip rollback if the marker has expired. Another connection could be using these
+    // subscriptions already. Their IDs remain recorded for cleanup when unused.
     const extended = await options
       .extendLease(Date.now() + created.length * callTimeout + 60_000)
       .catch(() => false);
@@ -266,8 +282,8 @@ export async function ensureSubscriptions(options: {
 }
 
 /**
- * 購読を消す。`deleted: true` が返って消えたと分かった ID と、締め切りで送らなかった ID を返す。
- * 404 は、トークンからは見えないだけのこともあるので、消えたものに含めない。
+ * Return IDs confirmed deleted by deleted: true and IDs skipped at the deadline. A 404 might only
+ * mean the token cannot see a subscription, so it cannot confirm deletion.
  */
 export async function deleteSubscriptions(
   ids: readonly string[],
@@ -277,7 +293,7 @@ export async function deleteSubscriptions(
 ): Promise<{ deleted: string[]; unsent: string[] }> {
   const deleted: string[] = [];
   for (const [index, id] of ids.entries()) {
-    // 1 回分の時間が残っていなければ送らない (短く打ち切った要求の時間切れを、X の失敗と取り違えない)。
+    // Allow time for a full attempt to avoid mistaking a shortened timeout for an X failure.
     if (deadline - Date.now() < callTimeout) return { deleted, unsent: ids.slice(index) };
     if (!SubscriptionID.safeParse(id).success) continue;
     const response = await call(deps, "DELETE", `/2/activity/subscriptions/${id}`, token, {
@@ -290,14 +306,14 @@ export async function deleteSubscriptions(
   return { deleted, unsent: [] };
 }
 
-/** 定期の処理で、片付けにかけてよい時間。 */
+/** Time budget for scheduled cleanup. */
 export const cleanupBudget = 4 * 60_000;
 
 /**
- * アカウントの購読が使われていなければ (接続したルート、有効なコード、処理中の接続、手動の配送先のどれもない)、
- * Worker が作った購読を消す。消えたと分かったものだけを記録から外し、残りは定期の処理でやり直す。
- * 購読を作り始めたアカウントは、先に Worker の tag の購読を一覧で探して記録に取り込む。
- * `budget` の後は要求を出さない。片付けの印は、それより 1 分長く付け、その間はそのアカウントの接続を始めない。
+ * Delete this Worker's subscriptions when an account has no paired routes, valid codes, pending
+ * verified connections, or manual destinations. Reconcile any creation attempts against tagged
+ * subscriptions first. Forget only confirmed deletions and retry the rest during scheduled cleanup.
+ * Stop sending requests after `budget`. Block connections to this account for one extra minute.
  */
 export async function releaseWorkerSubscriptions(
   env: Env,
@@ -314,15 +330,17 @@ export async function releaseWorkerSubscriptions(
   const deadline = Date.now() + budget;
   let failed = true;
   let retryAt: number | undefined;
-  // 締め切りで送らなかったものは、X に断られたのではないので、失敗と数えずに次の定期の処理でやり直す。
-  // 送って時間切れになったものは失敗と数える (X が応えない間に、5 分ごとに要求を送り続けないため)。
+  // Retry unsent requests at the next scheduled run without counting them as failures. Count
+  // timeouts after sending so we back off instead of retrying every five minutes while X is
+  // unresponsive.
   let unsentAny = false;
   try {
     let ids = release.ids;
     let listFailed = false;
     if (release.unsure && Date.now() >= deadline) unsentAny = true;
     else if (release.unsure) {
-      // Webhook では絞らない。Webhook を付け替えた後や、設定が欠けていても、この Worker の tag の購読を拾う。
+      // Look across all webhooks so we can find tagged subscriptions even after webhook replacement
+      // or configuration loss.
       const workerID = await store.workerID();
       const listedAt = Date.now();
       const rows = await listSubscriptions(recipient, bearer, deps, { deadline });
@@ -337,8 +355,8 @@ export async function releaseWorkerSubscriptions(
     const tried = ids.filter((id) => !unsent.includes(id));
     let gone = deleted;
     if (deleted.length < tried.length) {
-      // 消せなかったものは、Webhook で絞らない一覧に記録した ID のどれかが見えるときだけ、見えないものを消えたとみなす。
-      // どれも見えないときは、Bearer から見えないのか消えたのかが分からないので、記録に残す。
+      // After a failed deletion, only treat an absent ID as deleted if the unfiltered list includes
+      // at least one known ID. Otherwise the bearer token may lack visibility, so keep the records.
       const rows = await listSubscriptions(recipient, bearer, deps, { deadline });
       const visible = new Set((rows ?? []).map((row) => row.subscription_id));
       if (ids.some((id) => visible.has(id)))
@@ -346,7 +364,7 @@ export async function releaseWorkerSubscriptions(
     }
     await store.forgetSubscriptions(recipient, gone);
     failed = listFailed || gone.length < tried.length;
-    // 送ったものが失敗していれば、送らなかった分も、延ばした間の後にまとめてやり直す (5 分に戻さない)。
+    // If any sent request failed, apply the longer backoff to unsent requests too.
     if (unsentAny && !failed)
       retryAt = Math.min(retryAt ?? Number.POSITIVE_INFINITY, Date.now() + 5 * 60_000);
   } finally {
@@ -355,8 +373,9 @@ export async function releaseWorkerSubscriptions(
 }
 
 /**
- * ルートのないまま残った購読 (コードが使われずに切れた、アプリが途中で落ちた) を、定期の処理で片付ける。
- * 1 回に扱うアカウントを絞り、始める位置を変える (外への要求の回数の上限の中で、どのアカウントも順に片付ける)。
+ * Clean up subscriptions left without routes after unused codes expire or the app exits
+ * mid-pairing. Bound the batch size and rotate the starting account to give every account a turn
+ * within the subrequest limit.
  */
 export async function cleanupWorkerSubscriptions(
   env: Env,
@@ -364,8 +383,9 @@ export async function cleanupWorkerSubscriptions(
   deps: RelayDeps,
   limit = 3,
 ): Promise<void> {
-  // 手動の配送先のあるアカウントは消さないので、1 回の枠を使わないよう、先に除く。
-  // 設定が壊れていて手動の配送先を読めなければ、どのアカウントを消してよいか分からないので、片付けない。
+  // Exclude accounts with manual destinations before counting the batch. If invalid settings
+  // prevent reading manual destinations, skip cleanup because we cannot tell which subscriptions
+  // are safe to delete.
   let manual: Set<string>;
   try {
     manual = new Set(xRelayTargets(env, true).map((target) => target.recipient));
@@ -378,13 +398,13 @@ export async function cleanupWorkerSubscriptions(
     (recipient) => !manual.has(recipient),
   );
   const start = recipients.length === 0 ? 0 : Math.floor(Math.random() * recipients.length);
-  // 1 回の定期の処理で、締め切りを分け合う (次の 5 分ごとの処理と重ねない)。
+  // Share a deadline across the run to avoid overlapping the next run in five minutes.
   const runDeadline = Date.now() + cleanupBudget;
   for (const recipient of [...recipients.slice(start), ...recipients.slice(0, start)].slice(
     0,
     limit,
   )) {
-    // 残りが少なければ始めない (試せずに終わる)。次の定期の処理に回す。
+    // Defer work to the next scheduled run if time is too short for an attempt.
     const left = runDeadline - Date.now();
     if (left < 30_000) break;
     await releaseWorkerSubscriptions(env, store, recipient, deps, left).catch(() => undefined);

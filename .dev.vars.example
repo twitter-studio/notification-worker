@@ -1,23 +1,30 @@
-# 秘密の名前の一覧 (値は書かない)。Deploy to Cloudflare のボタンは、ここに並べた秘密をどれも必須の欄として求める
-# (2026-11-09、空のままでは進めないことを確かめた。#59)。そのため、Tweetbox から接続して使う Worker に要るものだけを並べ、
-# 任意の秘密は下にコメントで書く (型は src/config.ts で任意として宣言する)。
-# 手元では、この名前で .dev.vars (コミットしない) に値を置く。本番では、ボタンの配置の画面か、
-# `wrangler secret put <名前> --config wrangler.local.jsonc` で置く。型 (worker-configuration.d.ts) は、このファイルから作る。
+# List secret names only. Deploy to Cloudflare requires every secret listed here (verified on
+# 2026-11-09, #59). Only list what the Worker needs to connect from Tweetbox. Keep optional secrets
+# in comments below and declare them as optional in src/config.ts.
+# Set values locally in .dev.vars (never commit it). In production, use the deployment form or
+# `wrangler secret put <name> --config wrangler.local.jsonc`. Wrangler generates
+# worker-configuration.d.ts from this file.
 
-# XAAのOAuth 2.0 client secret。bearerやユーザーのアクセストークンではない。
+# OAuth 2.0 client secret for XAA. Do not use a bearer token or a user access token.
 X_OAUTH2_CLIENT_SECRET=
 
-# 重複除去IDを作る独立した32文字以上の乱数。Xの署名秘密と共用しない。
+# Independent random string of at least 32 characters for deduplication IDs. Never reuse the X
+# signing secret.
 X_EVENT_ID_SECRET=
 
-# X でログインして接続するときと /setup で、Webhook の登録、購読の一覧と削除に使う、同じ X アプリの App-only の Bearer Token。
+# App-only bearer token from the same X app. Login and /setup use it to register webhooks and list
+# and delete subscriptions.
 X_APP_BEARER_TOKEN=
-# Tweetbox からの接続と /setup に使う管理用のトークン (tpa_ に、32 バイトの乱数を Base64URL にした 43 文字を続けたもの)。
+# Admin token for connections from Tweetbox and /setup. Append 32 random bytes encoded as 43
+# Base64URL characters to tpa_.
 PAIRING_ADMIN_TOKEN=
 
-# 任意の秘密 (要るときだけ置く。空の値は設定しない):
-# RELAY_TOKEN: 手で配送先を 1 つ設定するときの中継の資格情報 (アプリが 1 回だけ見せる tsr_ で始まる値)。
-# X_RELAY_ROUTES: X アカウントごとの配送先を指定する JSON。
-# MOCK_WEBHOOK_SECRET: 模擬の Webhook の署名の鍵 (32 文字以上の乱数)。ENABLE_MOCK_EVENTS を "true" にするときだけ要る。
-#   作り方は README の「模擬のイベントで試す」(画面に出さずに .dev.vars へ書く)。
-# X_PREVIEW_BEARER_TOKEN: 公開投稿のユーザー名と、DM の送った人 (端末向けの暗号文にだけ入れる) を引く App-only Bearer Token。
+# Set these optional secrets only when needed. Never set them to empty strings.
+# RELAY_TOKEN: Relay credential for one manually configured destination. The app displays this tsr_
+# value only once.
+# X_RELAY_ROUTES: JSON mapping X accounts to destinations.
+# MOCK_WEBHOOK_SECRET: Random signing key of at least 32 characters for mock webhooks. Required only
+# when ENABLE_MOCK_EVENTS is "true".
+#   The mock event instructions in the README write it to .dev.vars without displaying it.
+# X_PREVIEW_BEARER_TOKEN: App-only bearer token for looking up public post authors' usernames and DM
+# senders. Include sender information only in ciphertext for the device.

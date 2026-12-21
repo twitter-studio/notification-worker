@@ -17,7 +17,7 @@ afterEach(async () => {
   const store = pairingStore(testEnv({ PAIRING_ADMIN_TOKEN: `tpa_${"A".repeat(43)}` }));
   if (store)
     await runInDurableObject(store, (instance, ctx) => {
-      // 接続のログインの許可は、ストレージではなくメモリにある。
+      // Connection login grants live in memory rather than persistent storage.
       (instance as unknown as { dmPreviewGrants: Map<string, unknown> }).dmPreviewGrants.clear();
       return ctx.storage.deleteAll();
     });
@@ -122,7 +122,7 @@ async function fixture() {
     const started = await api("start");
     expect(started.status).toBe(201);
     const { url } = z.object({ url: z.string() }).parse(await started.json());
-    // 開くとすぐ X へ送る (確かめのページはない)。
+    // Opening the page redirects directly to X without a confirmation step.
     const consent = await handle(new Request(url), env, deps);
     expect(consent.status).toBe(302);
     expect(consent.headers.get("Cache-Control")).toBe("no-store");
@@ -149,7 +149,10 @@ async function fixture() {
     api,
     body,
     store,
-    /** ルートをつないだコードのハッシュ。接続のログインの許可は、このコードでつないだルートにだけ移せる。 */
+    /**
+     * Hash of the pairing code. Only routes paired with this code can receive the connection login
+     * grant.
+     */
     pairedCode: code,
     env,
     deps,
@@ -234,13 +237,13 @@ describe("DM message preview setup", () => {
       sealed.slice(12),
     );
     expect(JSON.parse(new TextDecoder().decode(plaintext))).toMatchObject({ userID: owner });
-    // 本人は接続のときに確かめてあるので、トークンの交換も本人の読み直しもしない。
+    // Pairing already verified the identity, so skip token exchange and identity lookup.
     expect(f.calls.map((url) => url.pathname)).not.toContain("/2/oauth2/token");
     expect(f.calls.map((url) => url.pathname)).not.toContain("/2/users/me");
     expect(
       f.fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("Authorization")),
     ).toContain("Bearer connect-user-token");
-    // 許可は使い切り。同じ要求でも、新しい要求でも、もう使えない。
+    // Even a retry of the same request cannot reuse a spent grant.
     expect(
       (await f.api("finish", { ...f.body, key: btoa(String.fromCharCode(...key)) })).status,
     ).toBe(410);
@@ -250,7 +253,7 @@ describe("DM message preview setup", () => {
   test("falls back to a browser login when there is no grant, without using the start interval", async () => {
     const f = await fixture();
     expect((await f.api("start", { ...f.body, use_connect_login: true })).status).toBe(410);
-    // ほかの管理キー (ほかの端末) の許可は使えない。
+    // A grant tied to another management key (device) cannot be used.
     await f.store.holdDMPreviewGrant(await hex(`tpm_${"Z".repeat(43)}`), owner, {
       accessToken: "other-device-token",
       userID: owner,
@@ -258,7 +261,7 @@ describe("DM message preview setup", () => {
       codeHash: f.pairedCode,
     });
     expect((await f.api("start", { ...f.body, use_connect_login: true })).status).toBe(410);
-    // 期限の切れた許可も使えない。
+    // Expired grants also fail.
     await f.store.holdDMPreviewGrant(f.hash, owner, {
       accessToken: "expired-token",
       userID: owner,
@@ -266,7 +269,7 @@ describe("DM message preview setup", () => {
       codeHash: f.pairedCode,
     });
     expect((await f.api("start", { ...f.body, use_connect_login: true })).status).toBe(410);
-    // 断った直後でも、ブラウザでのログインを始められる。
+    // Browser login can start immediately after rejection.
     const started = await f.api("start");
     expect(started.status).toBe(201);
     expect(await started.json()).toEqual({
@@ -277,7 +280,8 @@ describe("DM message preview setup", () => {
 
   test("moves a grant only to the route connected with the code issued by that login", async () => {
     const f = await fixture();
-    // 同じ管理キーと本人でも、ほかのコードでつないだルート (前からある端末など) には移さない。
+    // Matching the management key and user is insufficient for an existing route paired with a
+    // different code.
     await f.store.holdDMPreviewGrant(f.hash, owner, {
       accessToken: "connect-user-token",
       userID: owner,
@@ -343,7 +347,7 @@ describe("DM message preview setup", () => {
       expires: Date.now() + 20_000,
       codeHash: f.pairedCode,
     };
-    // 16 件とも移した後 (`/finish` を待っている) にする。
+    // All 16 grants have been transferred and are awaiting /finish.
     await runInDurableObject(f.store, (instance) => {
       const grants = (instance as unknown as { dmPreviewGrants: Map<string, unknown> })
         .dmPreviewGrants;
@@ -384,14 +388,14 @@ describe("DM message preview setup", () => {
     const allow = () => {
       env.CONNECT_LIMITER = { limit: async () => ({ success: true }) };
     };
-    // どのログインか分かるので、アプリへ戻す。
+    // Redirect to the app when the login is known.
     limit();
     const page = await handle(new Request(url), f.env, f.deps);
     expect(page.status).toBe(302);
     expect(page.headers.get("Location")).toBe(
       `tweetbox-worker://dm-preview?state=${f.body.app_state}&error=rate_limited`,
     );
-    // どのログインか分からなければ、待つように書いた文のページを出す。
+    // For an unknown login, display instructions to wait.
     const unknown = await handle(
       new Request(`${base}/dm-preview?state=dmp_${"U".repeat(43)}`, {
         headers: { "Accept-Language": "ja" },
@@ -400,10 +404,10 @@ describe("DM message preview setup", () => {
       f.deps,
     );
     expect(unknown.status).toBe(429);
-    expect(await unknown.text()).toContain("1分ほど待ってから");
-    // アプリからの API は、今までどおり 429。
+    expect(await unknown.text()).toContain("Wait a minute");
+    // The API still returns 429 to the app.
     expect((await f.api("finish", { ...f.body, key: btoa("k".repeat(32)) })).status).toBe(429);
-    // 上限の中では書き込まないので、上限が明ければ同じ URL で X へ進める。
+    // A throttled request leaves state intact. The same URL works once the limit clears.
     allow();
     const reopened = await handle(new Request(url), f.env, f.deps);
     expect(reopened.status).toBe(302);
@@ -425,9 +429,9 @@ describe("DM message preview setup", () => {
     expect(back.headers.getSetCookie()).toContain(
       "__Host-tweetbox-dm-preview=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
     );
-    // 上限の中では書き込まないので、要求はブラウザでの同意を待つ状態のまま。
+    // Rate limiting prevents writes, so the request still awaits browser consent.
     expect((await f.store.readDMPreview(state))?.kind).toBe("authorizing");
-    // ほかのブラウザから開いた戻り先は、アプリへ戻さない。
+    // Opening the callback in a different browser must not redirect to the app.
     const stranger = await handle(
       new Request(`${base}/oauth/callback?state=${state}&code=test-code`),
       f.env,
@@ -464,7 +468,8 @@ describe("DM message preview setup", () => {
     const response = await f.api("start");
     const { url } = z.object({ url: z.string() }).parse(await response.json());
     expect((await handle(new Request(url, { method: "POST" }), f.env, f.deps)).status).toBe(404);
-    // 開けるのは 1 回だけ。2 回目は、もう X の同意を待っているので 410 で、空のページにせず、やり直し方を出す。
+    // The first visit starts X authorization. On a second visit, return 410 with retry instructions
+    // instead of a blank page.
     expect((await handle(new Request(url), f.env, f.deps)).status).toBe(302);
     const again = await handle(new Request(url), f.env, f.deps);
     expect(again.status).toBe(410);
@@ -582,7 +587,10 @@ describe("reading Twitter key material for DM message text", () => {
     vi.restoreAllMocks();
   });
 
-  /** 同意を済ませ、X の応答の一部を差し替えて finish を呼ぶ。dm_preview_setup のログの欄も返す。 */
+  /**
+   * Complete consent and call finish with selected X responses overridden. Also return the
+   * dm_preview_setup log fields.
+   */
   async function finishWith(override: Override) {
     const f = await fixture();
     const { callback } = await f.authorize();
@@ -637,7 +645,7 @@ describe("reading Twitter key material for DM message text", () => {
     const text = lines.join("\n");
     for (const secret of [owner, peer, otherPeer, "test-user-token"])
       expect(text).not.toContain(secret);
-    // ユーザー ID や会話 ID の形の数字を出さない。
+    // Exclude numbers that resemble user or conversation IDs.
     expect(text).not.toMatch(/[0-9]{10,}/);
     return {
       status: response.status,
@@ -978,7 +986,7 @@ describe("reading Twitter key material for DM message text", () => {
     const now = vi.spyOn(Date, "now");
     const result = await finishWith((url) => {
       if (url.pathname !== `/2/users/${owner}/public_keys`) return undefined;
-      // 本人の鍵を読み終えたところで、40 秒の締め切りを過ぎたことにする。
+      // Simulate the 40-second deadline passing just after reading the user's own keys.
       now.mockReturnValue(start + 60_000);
       return Response.json({ data: [recoverable] });
     });
@@ -991,7 +999,7 @@ describe("reading Twitter key material for DM message text", () => {
     const now = vi.spyOn(Date, "now");
     const result = await finishWith((url) => {
       if (url.pathname !== `/2/users/${owner}/public_keys`) return undefined;
-      // 締め切りの残りで切れたことにする。
+      // Simulate a timeout caused by the remaining deadline.
       now.mockReturnValue(start + 60_000);
       throw new DOMException("timed out", "TimeoutError");
     });
@@ -1011,7 +1019,7 @@ describe("reading Twitter key material for DM message text", () => {
         ]);
       if (url.pathname === `/2/users/${peer}/public_keys`) {
         reads += 1;
-        // 1 つ目の会話を読み終えたところで、40 秒の締め切りを過ぎたことにする。
+        // Simulate the 40-second deadline passing just after reading the first conversation.
         now.mockReturnValue(start + 60_000);
         return Response.json({ data: [record] });
       }

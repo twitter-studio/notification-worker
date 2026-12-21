@@ -16,9 +16,9 @@ import { relayBinding, type XJob, xEventID } from "./x-queue";
 
 export type AppDeps = RelayDeps & { enqueueX: (job: XJob) => Promise<void> };
 
-// 利用者の Worker の入口。Hono は使わない (入口が少なく、設計書 §6 のとおり、小さな処理で足りるため)。
+// A small handler suffices for the few endpoints in design section 6, so this Worker skips Hono.
 
-/** Webhook の本文の大きさの上限。 */
+/** Maximum webhook body size. */
 export const MAX_BODY_BYTES = 16 * 1024;
 
 function problem(status: number, title: string, headers: Record<string, string> = {}): Response {
@@ -32,7 +32,10 @@ function log(level: "log" | "error", event: string, fields: Record<string, unkno
   console[level](JSON.stringify({ event, ...fields }));
 }
 
-/** 送るのをやめる答え。残りのイベントを送っても、同じ答えになるか、中継の API の回数の制限と D1 の枠を使うだけなので。 */
+/**
+ * Stop forwarding on these responses. Remaining events would fail the same way or waste relay rate
+ * limits and D1 quota.
+ */
 const STOP_KINDS: ReadonlySet<RelayOutcome["kind"]> = new Set([
   "retry_later",
   "unauthorized",
@@ -48,7 +51,8 @@ async function handleMockWebhook(request: Request, env: Env, deps: RelayDeps): P
   const body = await readBody(request, MAX_BODY_BYTES);
   if (body === undefined) return problem(413, "Content Too Large");
   const now = new Date();
-  // 署名は、生の本文を解析する前に、中継の API の設定より先に確かめる (署名のない要求で、設定の誤りのログを出させない)。
+  // Verify the raw body before parsing it or checking relay settings. Unsigned requests must not
+  // trigger configuration error logs.
   const signed = await verifyMockSignature({
     secret,
     timestamp: request.headers.get("X-Mock-Timestamp"),
@@ -79,7 +83,7 @@ async function handleMockWebhook(request: Request, env: Env, deps: RelayDeps): P
   if (dropped > 0) counts.dropped = dropped;
   let retryAfterSeconds = 0;
   const budget = { remaining: MAX_SUBREQUESTS };
-  // 1 つずつ送る (中継の API のアカウントごとの回数の制限に、まとめて当たらないように)。
+  // Send events sequentially to avoid hitting the relay's per-account rate limit in a burst.
   for (const [index, event] of events.entries()) {
     const outcome = await sendToRelay(config, event, deps, budget);
     counts[outcome.kind] = (counts[outcome.kind] ?? 0) + 1;
@@ -91,15 +95,16 @@ async function handleMockWebhook(request: Request, env: Env, deps: RelayDeps): P
       break;
     }
   }
-  // 資格情報が使えない、設定の誤りは、利用者が直すまで続く。error で出して気づけるようにする。
+  // Invalid credentials and configuration errors persist until the user fixes them. Log at error
+  // level so users can spot them.
   const needsAttention =
     counts.unauthorized !== undefined ||
     counts.misdirected !== undefined ||
     counts.rejected !== undefined;
   log(needsAttention ? "error" : "log", "relayed", { counts });
   if (counts.retry_later !== undefined) {
-    // 送れなかったものがあれば、Webhook を送ってきた側に、中継の API が求めた秒数を待ってやり直してもらう
-    // (縮めると、中継の API の約束より早くやり直させてしまう)。送れたものは、中継の API が重複として除く。
+    // If any delivery failed, ask the webhook sender to retry after the full delay required by the
+    // relay. The relay deduplicates successful deliveries.
     return problem(503, "Service Unavailable", {
       "Retry-After": String(Math.max(retryAfterSeconds, 1)),
     });
@@ -116,7 +121,8 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
   if (request.method === "GET") {
     const tokens = new URL(request.url).searchParams.getAll("crc_token");
     const token = tokens[0];
-    // 同じHMACをPOST署名へ転用する攻撃を防ぐため、JSON構造文字を含むchallengeを署名しない (ADR-0002)。
+    // Reject JSON structural characters so a challenge HMAC cannot double as a POST signature
+    // (ADR-0002).
     if (
       tokens.length !== 1 ||
       token === undefined ||
@@ -132,7 +138,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
   }
   const body = await readBody(request, MAX_BODY_BYTES);
   if (body === undefined) return problem(413, "Content Too Large");
-  // OAuth 1.0へのfallbackは設けず、OAuth 2.0の公式ヘッダーだけを検証する (ADR-0002)。
+  // Only verify the official OAuth 2.0 header. Do not fall back to OAuth 1.0 (ADR-0002).
   if (
     !(await verifyXSignature(
       secret,
@@ -154,7 +160,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
     return new Response(null, { status: 200 });
   }
   if (normalized.kind === "invalid") {
-    // Zod の生のエラーには入力値が含まれ得るため、固定の項目名と分類だけを記録する。
+    // Raw Zod errors can contain input values, so log only known field names and categories.
     log("log", "x_webhook_validation_rejected", {
       stage: normalized.stage,
       fields: normalized.fields,
@@ -186,7 +192,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
     log("error", "invalid_configuration", { setting: "X_EVENT_ID_SECRET" });
     return problem(500, "Internal Server Error");
   }
-  // 1 件の Webhook に同じ人からの DM が並んでも、照会は送った人ごとに 1 回にする。
+  // Look up each sender once even when a webhook includes multiple DMs from them.
   const senders = new Map<string, Promise<DmSender | undefined>>();
   const lookupSender = (senderID: string, bearer: string) => {
     let request = senders.get(senderID);
@@ -199,7 +205,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
   const jobs: XJob[] = (
     await Promise.all(
       pending.map(async ({ event, sourceID, previewSource, dmPreviewSource, dmSenderID }) => {
-        // 送った人は、端末向けに暗号化するルートがあるときだけ引く。
+        // Only fetch the sender for routes that encrypt previews for the device.
         const sealsDmPreview =
           dmPreviewSource !== undefined &&
           targets.some(
@@ -219,7 +225,8 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
                 isEnabled(env.ENABLE_X_POST_PREVIEW_LOOKUP),
               )
             : undefined,
-          // 通常の DM は Webhook に送った人が入っていればそれを使い、X Chat と、入っていないときだけ照会する。
+          // Use the sender from the webhook for regular DMs. Look up senders only for X Chat or
+          // missing sender data.
           sealsDmPreview &&
           dmPreviewSource?.sender === undefined &&
           dmSenderID !== undefined &&
@@ -232,7 +239,8 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
           dmPreviewSource === undefined || sender === undefined
             ? dmPreviewSource
             : { ...dmPreviewSource, sender };
-        // 本文も送った人もない通常の DM は、暗号化しても端末で出せるものがないので送らない。
+        // Skip regular DMs with neither text nor sender. Even after decryption, the device would
+        // have nothing to display.
         const dmSource =
           withSender?.kind === "legacy" &&
           withSender.excerpt === undefined &&
@@ -329,11 +337,11 @@ export async function handle(request: Request, env: Env, deps: AppDeps): Promise
   }
   if (pathname === "/health") {
     if (request.method !== "GET") return problem(405, "Method Not Allowed", { Allow: "GET" });
-    // 状態だけを返す。版、設定、秘密の有無を返すと、外から構成を探られる手がかりになるため。
+    // Return only status to avoid exposing the version, configuration, or presence of secrets.
     return Response.json({ status: "ok" });
   }
   if (pathname === "/webhooks/mock") {
-    // 無効なときは、入口があることも見せない (どのメソッドでも 404)。
+    // Hide disabled endpoints with a 404 for every method.
     if (!isEnabled(env.ENABLE_MOCK_EVENTS)) return problem(404, "Not Found");
     if (request.method !== "POST") return problem(405, "Method Not Allowed", { Allow: "POST" });
     return handleMockWebhook(request, env, deps);

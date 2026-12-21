@@ -130,7 +130,8 @@ const Event = z.object({
           )
           .min(1)
           .max(10),
-        // 送った人と受け手の記録。X の文書の例では入るが、いつも入るとは書かれていないので、なくても受ける。
+        // X examples include sender and recipient records but do not guarantee them, so accept
+        // missing records.
         users: z
           .record(z.string(), z.object({ data: z.unknown() }))
           .optional()
@@ -237,7 +238,7 @@ type AcceptedEvent = {
   event: XEvent;
   previewSource: PreviewSource | undefined;
   dmPreviewSource?: DmPreviewSource | undefined;
-  /** DM の送った人。端末向けに暗号化するときに、名前とアイコンを引くのに使う。 */
+  /** DM sender ID for looking up the name and avatar before encrypting for the device. */
   dmSenderID?: string | undefined;
 };
 
@@ -261,7 +262,7 @@ export function normalizeXEvent(
 ): NormalizedXEvent {
   const envelope = Envelope.safeParse(json);
   if (!envelope.success) {
-    // 再送の完了通知は投稿ではない (#35)。未知の形式は引き続き拒否する。
+    // A replay completion event is not a post (#35). Keep rejecting unknown formats.
     const replay = ReplayStatus.safeParse(json);
     if (replay.success)
       return { kind: "replay_status", state: replay.data.replay_job_status.job_state };
@@ -298,7 +299,7 @@ export function normalizeXEvent(
       return [
         {
           sourceID: id,
-          // 本文がない DM (画像だけなど) でも、送った人は端末に届ける。
+          // Deliver the sender even for a DM with no text, such as an image-only message.
           dmPreviewSource: {
             kind: "legacy" as const,
             ...(excerpt === undefined ? {} : { excerpt }),

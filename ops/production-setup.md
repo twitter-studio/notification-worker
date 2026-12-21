@@ -1,68 +1,68 @@
-# Tweetbox から Worker に接続して通知を受け取る
+# Connect Tweetbox to your Worker to receive notifications
 
-初めて配置する場合は、[手順 1](#1-アプリの通知を登録する) から始めます。監視は [運用手順](README.md) を使います。設定の流れは [ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md) に従います。
+For a first deployment, start with [step 1](#1-register-for-notifications-in-the-app). See the [operations guide](README.md) for monitoring. The setup flow follows [ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md).
 
-## Tweetbot 用の Worker を更新する前に
+## Before updating a Tweetbot Worker
 
-更新すると購読のタグが変わり、新しい Worker は旧 Worker が作った購読をタグで識別できなくなります。**次の確認が終わるまで、旧 Worker を更新したり、接続記録を削除したりしないでください。**
+The update changes subscription tags. The new Worker cannot use those tags to identify subscriptions created by the old Worker. **Keep the old Worker and its connection records intact until you finish the following checks.**
 
-1. Tweetbot を使っていた全端末で「設定」→「通知」を開き、アカウントごとに Worker との接続を解除します。通知をオフにするだけでは接続と購読が残ります。旧アプリを開けない場合や解除を確認できない場合は、管理者が[旧版の解除手順](https://github.com/twitter-studio/notification-worker/blob/79cc654d1af7e6b068b56888f6bd36cfda0774cb/ops/production-setup.md#接続を解除停止する)に従って対象の接続を確認し、解除します。
-2. 管理者は接続が残っていないことを確かめ、[X の購読一覧](manual-subscription-cleanup.md#対象を確定する)で旧 Worker が作った購読の削除を確認します。手動で作った購読や他の Worker の購読は削除しません。Queue の件数とバイト数がともに 0 であることも確認します。
-3. 各端末の Tweetbot で「設定」→「通知」→「詳細設定」→「この端末の通知の登録を削除」を実行し、成功を確認します。旧アプリを開けない場合や削除を確認できない場合は、管理者に旧登録の扱いを確認してください。
+1. On every device that used Tweetbot, go to **Settings → Notifications** and disconnect each account from the Worker. Turning off notifications alone leaves connections and subscriptions in place. If you cannot open the old app or confirm disconnection, ask the administrator to [check and remove the affected connections using the old procedure](https://github.com/twitter-studio/notification-worker/blob/79cc654d1af7e6b068b56888f6bd36cfda0774cb/ops/production-setup.md#%E6%8E%A5%E7%B6%9A%E3%82%92%E8%A7%A3%E9%99%A4%E5%81%9C%E6%AD%A2%E3%81%99%E3%82%8B).
+2. The administrator must confirm that no connections remain and check the [X subscription list](manual-subscription-cleanup.md#identify-the-subscriptions) to verify deletion of the subscriptions created by the old Worker. Leave manual subscriptions and those created by other Workers intact. Check that both the message count and the byte count of the queue are zero.
+3. In Tweetbot on each device, go to **Settings → Notifications → Advanced → Delete This Device's Registration** and verify success. If you cannot open the old app or confirm deletion, ask the administrator how to handle the old registration.
 
-確認が済んだら、管理者は新規配置のボタンを使わず、既存の Worker を Tweetbox 用に更新します。利用者は Tweetbox で[端末の通知を登録](#1-アプリの通知を登録する)し直し、[各端末・アカウントを接続](#3-各端末アカウントを接続する)してテスト通知が届くことを確認します。
+Once the checks pass, the administrator updates the existing Worker for Tweetbox. Skip the button for new deployments. In Tweetbox, [register each device again](#1-register-for-notifications-in-the-app), [connect each device and account](#3-connect-each-device-and-account), and verify that a test notification arrives.
 
-## 1. アプリの通知を登録する
+## 1. Register for notifications in the app
 
-1. Tweetbox の「設定」→「通知」で通知をオンにし、通知の許可と端末の登録・確認を完了します。
-2. Worker の `RELAY_URL` を、アプリが使う中継の origin とそろえます。TestFlight の本番通知は `https://notification-service-production.zunda-dev.workers.dev`、通常の Debug アプリは sandbox の中継を使います。環境が違う資格情報は拒否されます。第三者の URL にすると資格情報がそこへ送られます。
+1. In Tweetbox, go to **Settings → Notifications**, turn on notifications, grant permission, and complete device registration and verification.
+2. Match the Worker's `RELAY_URL` to the origin of the app's relay. TestFlight uses `https://notification-service-production.zunda-dev.workers.dev` for production notifications. Standard Debug builds use the sandbox relay. The relay rejects credentials for a different environment. **A third-party URL sends your credentials to that third party.**
 
-## 2. Worker を配置する
+## 2. Deploy the Worker
 
-X の開発者アプリを用意し、[Deploy to Cloudflare](../README.md#deploy-to-cloudflare-のボタンで配置する) で Worker、Queue、Durable Object、接続元の回数制限を用意します。実際の配置・リソース作成・X API 利用は所有者の承認を得て行います。
+Prepare an X developer app. Use [Deploy to Cloudflare](../README.md#use-the-deploy-to-cloudflare-button) to set up the Worker, queue, Durable Object, and per-source rate limit. Get owner approval before deploying, creating resources, or using the X API.
 
-| 設定                     | 置き場所       | 内容                                                                   |
-| ------------------------ | -------------- | ---------------------------------------------------------------------- |
-| `RELAY_URL`              | vars           | アプリが登録した中継の HTTPS origin                                    |
-| `ENABLE_X_ACTIVITY`      | vars           | `/setup` と通知受信を使うとき `true`                                   |
-| `X_OAUTH2_CLIENT_ID`     | vars           | 自分の X アプリの Client ID                                            |
-| `ALLOWED_X_USER_IDS`     | vars           | 接続を許す X ユーザーの数値 ID。カンマ区切り                           |
-| `X_OAUTH2_CLIENT_SECRET` | secret         | 同じ X アプリの Client Secret。CRC と署名検証にも使用                  |
-| `X_APP_BEARER_TOKEN`     | secret         | 同じ X アプリの App-only Bearer。購読の一覧・削除と Webhook 管理に使用 |
-| `X_EVENT_ID_SECRET`      | secret         | 署名秘密と独立した32文字以上の乱数。重複除去に使用                     |
-| `PAIRING_ADMIN_TOKEN`    | secret         | `tpa_` と32バイトの乱数の Base64URL。管理者の一覧・強制解除に使用      |
-| `PAIRING_ROUTES`         | Durable Object | アプリが接続した配送先と Webhook の記録                                |
-| `CONNECT_LIMITER`        | Rate Limiting  | 接続元の回数制限。ほかの Worker と namespace を分ける                  |
+| Setting                  | Storage        | Purpose                                                                                                                 |
+| ------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `RELAY_URL`              | vars           | HTTPS origin of the relay where the app registered the device                                                           |
+| `ENABLE_X_ACTIVITY`      | vars           | Set to `true` for `/setup` and incoming notifications                                                                   |
+| `X_OAUTH2_CLIENT_ID`     | vars           | Client ID of your X app                                                                                                 |
+| `ALLOWED_X_USER_IDS`     | vars           | Comma-separated numeric IDs of the X users allowed to connect                                                           |
+| `X_OAUTH2_CLIENT_SECRET` | secret         | Client secret of that X app, also used for CRC and signature verification                                               |
+| `X_APP_BEARER_TOKEN`     | secret         | App-only bearer token of that X app for listing and deleting subscriptions and managing webhooks                        |
+| `X_EVENT_ID_SECRET`      | secret         | Independent random value of at least 32 characters for deduplication, distinct from the signing secret                  |
+| `PAIRING_ADMIN_TOKEN`    | secret         | `tpa_` followed by 32 random bytes encoded as Base64URL, used by administrators to list and forcibly disconnect devices |
+| `PAIRING_ROUTES`         | Durable Object | Records of app-connected destinations and webhooks                                                                      |
+| `CONNECT_LIMITER`        | Rate Limiting  | Per-source rate limit with a namespace separate from other Workers                                                      |
 
-`PAIRING_ADMIN_TOKEN` と `X_EVENT_ID_SECRET` の作り方は [README](../README.md#deploy-to-cloudflare-のボタンで配置する) を参照します。秘密をログやチャットに出しません。`X_RELAY_ROUTES`、`X_USER_ID`、`RELAY_TOKEN`、`X_NOTIFICATION_TYPES` は新しい通知接続には設定しません。`X_WEBHOOK_ID` は既存 Webhook を明示する場合だけの任意の vars で、通常は `/setup` の記録を使います。
+See the [README](../README.md#use-the-deploy-to-cloudflare-button) for how to generate `PAIRING_ADMIN_TOKEN` and `X_EVENT_ID_SECRET`. Keep secrets out of logs and chat. Leave `X_RELAY_ROUTES`, `X_USER_ID`, `RELAY_TOKEN`, and `X_NOTIFICATION_TYPES` unset for new notification connections. Set the optional `X_WEBHOOK_ID` variable only to select an existing webhook explicitly. Normally the Worker uses the record from `/setup`.
 
-X アプリの Callback URL に `https://<worker-domain>/oauth/callback` を追加し、ブラウザで `https://<worker-domain>/setup` を開いて Webhook を用意します。
+Add `https://<worker-domain>/oauth/callback` to the callback URLs for the X app. Open `https://<worker-domain>/setup` in your browser to set up the webhook.
 
-自分で CLI 配置する場合も、`wrangler.jsonc` を git で無視する `wrangler.local.jsonc` に写し、端末接続の binding・migration・Cron を保持します。`wrangler.example.jsonc` は端末接続を含まない型・テスト・build 用の設定なので、この Worker の配置には使いません。
+For manual CLI deployment, copy `wrangler.jsonc` to the Git-ignored `wrangler.local.jsonc`. Preserve the bindings, migrations, and cron schedule for device pairing. Keep `wrangler.example.jsonc` for types, tests, and builds only. It lacks device pairing and cannot serve as the deployment configuration for this Worker.
 
-## 3. 各端末・アカウントを接続する
+## 3. Connect each device and account
 
-1. Tweetbox の「設定」→「通知」で対象の Twitter アカウントを選びます。
-2. 「通知サーバーのURL」に `https://<worker-domain>` を入力し、「接続」を押します。通知の種類を選び、もう一度「接続」を押します。
-3. Twitter の許可の画面で、同じアカウントの利用に同意します。接続は必ず Tweetbox から始めます (ほかから開いたリンクで同意しないでください)。
-4. 接続後に「テスト通知を送信」を押し、通知センターを確認します。
-5. 実際のメンション・返信を受け取り、通知をタップすると対象ツイートの詳細が開くことを確認します。
+1. In Tweetbox, go to **Settings → Notifications** and choose the Twitter account.
+2. Enter `https://<worker-domain>` in **Notification Server URL** and tap **Connect**. Select the notification types and tap **Connect** again.
+3. On Twitter's consent screen, grant access for the same account. Always start from Tweetbox. Never authorize a connection from a link you opened elsewhere.
+4. Once connected, tap **Send Test Notification** and check Notification Center.
+5. Receive a real mention or reply, tap the notification, and confirm that the corresponding tweet opens in the detail view.
 
-端末が中継トークンを保存していない場合は、資格情報の入れ替えを求めます。古い資格情報は無効になるので、既存の配送先を確認し、所有者の承認を得て入れ替えます。アプリが接続済みの Worker に新しい値を送ります。資格情報や配送先 ID を手で写す必要はありません。
+If the device has no stored relay token, the app prompts you to rotate the credential. Rotation invalidates the old credential. Check existing destinations and get owner approval first. The app sends the new value to connected Workers. There is no need to copy credentials or destination IDs by hand.
 
-## 通知の種類を選ぶ
+## Choose notification types
 
-ほかの端末やアカウントも同じ手順で接続します。上限は8アカウント、1アカウント4台です。通知の種類と DM プレビューはアプリから変えます。新しい種類の X 購読を増やす場合は、その種類を選んで再接続します。種類をオフにする操作だけでは X の購読は削除されません。
+Repeat the connection steps on other devices and accounts. The limit is eight accounts and four devices per account. Manage notification types and DM previews in the app. To add an X subscription for a new notification type, select it and reconnect. Turning off a type alone leaves the X subscription in place.
 
-## 接続を解除・停止する
+## Disconnect or stop notifications
 
-端末のそのアカウントだけを外すときは、「設定」→「通知」でアカウントを選び、「接続先」を確かめてから「接続を解除」を押します。キー未反映やサーバー更新の警告があるときは、先に管理者が下の CLI で接続を確かめ、対象の接続を解除します。同じアカウントのほかの接続が残っていれば、その端末への配送は続きます。最後の接続を外すと、Worker は自分が作った購読の片付けを始めます。既存の手動購読や他の Worker の購読は削除しません。
+To remove one account from one device, select the account in **Settings → Notifications**, check **Connected To**, then tap **Disconnect**. If a warning indicates a key has yet to take effect or the server needs an update, have an administrator check the connections first and disconnect the affected one using the CLI below. Other connected devices for the same account continue to receive notifications. When the last connection is removed, the Worker starts cleaning up the subscriptions it created. It leaves existing manual subscriptions and other Workers' subscriptions intact.
 
-すべて停止する場合は、各端末・各アカウントの接続を解除し、購読の片付けと Queue が空になったことを確認してから入口を無効にします。購読の削除完了前に Durable Object を消したり付け替えたりしません。Worker が作った購読の記録を失うためです。削除結果が不明な場合は停止完了と扱いません。X のコンソールなど所有者が承認した経路で購読を確認します。
+To stop all notifications, disconnect each account on every device. Confirm that subscription cleanup has finished and the queue is empty before disabling the endpoint. Until deletion completes, do not remove or replace the Durable Object. Doing so loses the record of Worker-created subscriptions. Treat an unknown deletion result as an incomplete shutdown. Check subscriptions through an owner-approved channel such as the X console.
 
-アプリにアクセスできない場合は、管理者が次の CLI で接続を一覧し、対象だけを強制解除できます。`PAIRING_ADMIN_TOKEN` を保護領域から環境変数に読み込み、値を画面やログへ出さずに使います。一覧は X ユーザー ID と配送先 ID を含むため、公開の記録へ転載しません。
+If the app is inaccessible, an administrator can use the CLI to list connections and forcibly remove just the intended one. Load `PAIRING_ADMIN_TOKEN` into the environment from protected storage without displaying or logging its value. Keep the list private because it contains X user IDs and destination IDs.
 
-管理用 CLI を使う Mac では Git と [mise](https://mise.jdx.dev) を用意し、リポジトリを取得して Node.js を入れます。配置ボタンだけを使った場合も、この準備が必要です。
+On the Mac running the admin CLI, install Git and [mise](https://mise.jdx.dev), clone the repository, and install Node.js. This preparation is required even if you deployed only through the button.
 
 ```sh
 git clone https://github.com/twitter-studio/notification-worker.git
@@ -72,61 +72,66 @@ mise install
 
 ```sh
 node scripts/pair-device.mjs list https://<worker-domain>
-node scripts/pair-device.mjs revoke https://<worker-domain> <配送先ID>
+node scripts/pair-device.mjs revoke https://<worker-domain> <destination-id>
 ```
 
-## 旧設定から移す
+## Migrate legacy settings
 
-旧 CLI と接続コード発行の案内は廃止しました。既存の手動配送先と接続済み端末を読む処理は残っているため、コードの更新だけで自動移行はしません。
+We retired the old CLI and pairing code issuance instructions. The Worker can still read existing manual destinations and connected devices. Updating the code alone does not migrate them.
 
-1. 現在の設定を保護領域へ退避し、全端末とアカウントの移行範囲を決めます。新しい接続に、同じ配送先 ID や同一アカウントの同じ中継資格情報が重なると409になります。
-2. 変更する手動設定と一時的な配送停止の範囲について所有者の承認を得ます。重複する手動配送先があれば、他の配送先を残してその項目を外し、アプリから接続します。
-3. Worker 経由テスト通知と実イベントの到達を確かめます。既存の設定値を変える更新では、移行前の設定を再配置しないよう正本も更新します。
-   最後の手動配送先を外すときは、`X_RELAY_ROUTES`、`X_USER_ID`、`RELAY_TOKEN`、`X_NOTIFICATION_TYPES` の4項目を、同じ本番更新ですべて未設定または空にします。`X_RELAY_ROUTES` に `{}` を残すと設定エラーになります。その秘密だけを消して旧単一配送の `X_USER_ID` と `RELAY_TOKEN` を残すと、旧配送が再び使われ、同じ資格情報での接続は409になります。ほかの手動配送先が残る間は、その配送先の有効な一覧を保持します。すべてアプリへ移した後は、4項目を復活させない構成を設定の正本にします。
+1. Back up the current configuration to protected storage. Define the migration scope across all devices and accounts. A new connection returns 409 if it duplicates a destination ID or uses the same relay credential for the same account.
+2. Get owner approval for changes to manual settings and the scope of the temporary delivery pause. If a manual destination conflicts, remove only that entry, preserve other destinations, and connect from the app.
+3. Verify delivery of a test notification through the Worker and of a live event. For changes to existing configuration values, update the source of truth to prevent redeploying the old configuration.
 
-手動で作った X 購読は自動削除されません。[手動購読の停止・回復手順](manual-subscription-cleanup.md)で対象を照合して削除します。期限付きのもの、使わない種類、別の用途が使う購読を所有者が確認します。アプリで通知を絞っても、その購読による X 側の配信や課金は止まりません。
+When removing the final manual destination, unset or clear **all four** of `X_RELAY_ROUTES`, `X_USER_ID`, `RELAY_TOKEN`, and `X_NOTIFICATION_TYPES` in the same production update. Leaving `{}` in `X_RELAY_ROUTES` causes a configuration error. Removing just that secret while keeping the old single-destination `X_USER_ID` and `RELAY_TOKEN` reactivates legacy delivery and causes a 409 when connecting with the same credential. While other manual destinations remain, keep a valid list of them. Once all have moved to the app, keep a canonical configuration that does not restore the four settings.
 
-## `/setup` で Webhook を用意する
+Manual X subscriptions persist until explicitly deleted. Follow [Stop manual subscriptions and verify failed deletions](manual-subscription-cleanup.md) to identify and delete the intended subscriptions. The owner should check expiring subscriptions, unused types, and subscriptions used elsewhere. Filtering notifications in the app does not stop X delivery or billing for those subscriptions.
 
-`X_WEBHOOK_ID` を置かずに、Worker のページから Webhook を用意できます ([ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md) の段 4)。必要な設定をそろえてから、ブラウザで `https://<worker-domain>/setup` を開き、「Twitterでログイン」を押して、`ALLOWED_X_USER_IDS` のアカウントでログインします。`ALLOWED_X_USER_IDS` のアカウントなら、持ち主でなくても設定できます (登録できないときに、開発者アプリのほかの Webhook の URL も見えます)。Worker は次のことを行います。
+## Set up a webhook with `/setup`
 
-1. ページを開いただけでは、ログインを始めません。ボタンのフォームは、ページを開いたブラウザの Cookie (`SameSite=Strict`) と照らし合わせるので、外のページから直に送らせることはできません。ページは外のページの枠の中には出ません。ボタンを押したとき、X から戻ってトークンを求める前に、接続元ごとに回数を数えます (`/connect` と同じ `CONNECT_LIMITER` を、別の鍵で使います。そのため、接続元ごとの回数は `/connect` と合わせて 2 倍になります)。
-2. X の OAuth 2.0 (PKCE) で、`tweet.read` と `users.read` だけを求めて本人を確かめます。ログインを始めたブラウザでないとき、`ALLOWED_X_USER_IDS` にないアカウントのときは、Webhook に触りません。トークンは保存しません。ログインの前にはアカウントが分からないので、`/connect` と違って、許可していないアカウントも X アプリの同意画面まで進み、Worker はトークンの交換と `GET /2/users/me` を 1 回ずつ呼びます。
-3. App-only の Bearer で開発者アプリの Webhook を一覧し、`https://<worker-domain>/webhooks/x` のもの (URL の形を揃えて比べます) があれば、X に確かめ (CRC) を呼び直させます。なければ登録します (登録のときも X が確かめます)。
-4. X が確かめた Webhook の ID だけを Durable Object に保存し、状態をページに出します。確かめられない Webhook に購読を付けても、イベントは届かず、課金だけが進むためです。前に保存した同じ Webhook を確かめ直して失敗したときは、保存した ID を外し、確かめ直せるまで接続を止めます。`X_WEBHOOK_ID` を置いていれば、接続ではそちらを使います。値が違うとき、ID の形でないときは、ページに出します。
+You can set up a webhook from the Worker's page without setting `X_WEBHOOK_ID` (step 4 of [ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md)). Once configured, open `https://<worker-domain>/setup`, click **Log In with Twitter**, and sign in with an account in `ALLOWED_X_USER_IDS`. **Any allowlisted account can complete setup**, including a non-owner. If registration fails, that account can also see the developer app's other webhook URLs.
 
-開発者アプリの Webhook が上限に達していて登録できないときと、同じ URL の Webhook がすでにあると言われたときは、開発者アプリのほかの Webhook の URL をページに出します (2026-11-08 に、Pay Per Use のアプリで 2 つ目を作ろうとして `WebhookLimitExceeded` になりました)。使っていないものを開発者コンソールで削除してから、開き直します。削除すると、その Webhook への配送は止まります。同じ URL の Webhook が、この Worker がすでに使っているものなら、削除せずに、ページに出した ID を `X_WEBHOOK_ID` に入れます。Worker はほかの Webhook を消しません (ほかの Worker への配送を止めないため)。X が確かめられないときは、`X_OAUTH2_CLIENT_SECRET` が開発者アプリの Client Secret と合っているかを確かめます。確かめの呼び直しが混み合い (429) や 5xx などで失敗したときは、結果が分からないので、しばらくしてから開き直すよう出します。
+1. Opening the page alone never initiates sign-in. The Worker checks the submitted form against a `SameSite=Strict` cookie in the browser that opened the page. This prevents direct submissions from other pages. Other sites cannot frame the page. The Worker counts requests per source both on the button press and on return from X before requesting tokens. It uses `CONNECT_LIMITER` with a separate key from `/connect`, doubling the combined per-source allowance across the two flows.
+2. The Worker verifies identity with X OAuth 2.0 (PKCE), requesting only `tweet.read` and `users.read`. It leaves webhooks untouched if the callback arrives in another browser or the account is absent from `ALLOWED_X_USER_IDS`. It stores no token. Unlike `/connect`, setup cannot identify the account before sign-in, so even disallowed accounts can reach the X app's consent page. The Worker performs one token exchange and one `GET /2/users/me` call.
+3. The Worker uses the app-only bearer token to list the developer app's webhooks. It compares normalized URLs. If it finds `https://<worker-domain>/webhooks/x`, it asks X to run CRC again. Otherwise, it registers the webhook, which also triggers verification by X.
+4. The Worker saves only the ID of a webhook verified by X in the Durable Object and shows its status on the page. Subscribing to an unverifiable webhook can incur charges without delivering events. If reverification of the same stored webhook fails, the Worker removes the stored ID and blocks connections until verification succeeds. An explicit `X_WEBHOOK_ID` takes precedence for connections. The page indicates a mismatch or an invalid ID format.
 
-`/setup` のログインは 10 分で切れ、待っているものは 16 までで、超えると古いものから置き換えます。外から何度もボタンを押されると、持ち主のログインが置き換えられて、X から戻ったときに初めからやり直すことになります (断ると、他人が枠を埋めるだけで持ち主が設定できなくなるため、置き換えます)。置き換えられたログインで戻ると、`/setup` のログインとは分からないので、接続の戻りとして扱い、`Not Found` か `Start again from Tweetbox.` と出ます。そのときは `/setup` を開き直します。同じブラウザの 2 つのタブで `/setup` を開くと、前のタブのボタンは使えなくなります。
+If the developer app has reached its webhook limit or X reports a duplicate webhook URL, the page lists URLs of the app's other webhooks. On 2026-11-08, creating a second webhook on a Pay Per Use app returned `WebhookLimitExceeded`. Remove only unused webhooks in the developer console and reopen the page. Deletion stops delivery to that webhook. If this Worker already uses the matching webhook, keep it and set `X_WEBHOOK_ID` to the ID on the page. The Worker never deletes other webhooks because this could interrupt delivery to other Workers. If X cannot verify your webhook, check that `X_OAUTH2_CLIENT_SECRET` matches the developer app's client secret. A 429, 5xx, or similar reverification failure leaves the outcome unknown. The page asks you to reopen it later.
 
-## 接続時の処理
+A `/setup` sign-in expires after 10 minutes. The Worker keeps up to 16 pending sign-ins and replaces the oldest first. Repeated external button presses could displace the owner's sign-in and force a restart on return from X. Rejecting new sign-ins at capacity would let someone else block the owner simply by filling all slots. A callback for a displaced sign-in is no longer recognizable as `/setup`. The Worker treats it as a pairing callback and displays `Not Found` or `Start again from Tweetbox.` Reopen `/setup` in this case. Opening `/setup` in a second tab of the same browser disables the button in the first tab.
 
-Tweetbox は `GET /v1/pairing` で `version` が 4 以上、`tweetbox_login` が `true` のときにログインを始めます。旧アプリが接続を始めないよう、この応答には旧版の `x_login` を含めません。管理者が接続の一覧で見る `x_login` は、接続時に X でログインしたかを表すため、そのままです。
+## How pairing works
 
-Tweetbox で URL と通知の種類を選んで接続すると、Worker は次のことを行います。
+Tweetbox starts sign-in when `GET /v1/pairing` returns a `version` of 4 or higher and `tweetbox_login` is `true`. The response omits the older `x_login` field to prevent older apps from starting a connection. The admin connection list still uses `x_login` to indicate whether a connection used X sign-in.
 
-1. 確かめのページは出さず、すぐに X の許可の画面へ送ります (2026-11-12 に外しました。オーナーの判断)。`/connect` の URL は誰でも作れるので、ほかの人の管理キーで始めたログインの URL を開かされて許可すると、その人にコードが渡る余地が残ります。条件と、受け入れた理由は ADR-0008 にあります。X の許可の画面は、毎回アプリの名前と権限を出します。
-2. 接続元ごとに回数を絞ります (`/connect` を開く、X から戻るのそれぞれで 1 回と数えます)。`/connect` は開いただけでログインを始めるので、リンクの展開などで同じアカウントの `/connect` が開かれると、待っているログインが増えます。アカウントごとに 3 つまでで、超えると古いものから外れ、外れたログインで X から戻ると「Start again from Tweetbox.」になります。そのときは Tweetbox から接続し直します。上限を超えたときと、引数が合わないとき (アプリと Worker の版が違い、Worker の知らない種類を求められたなど) は、X へは何も求めず、アプリへ戻して知らせます (`rate_limited`、`invalid_request`)。どのアプリが始めたか分からない要求は、文字のページで断ります。`ALLOWED_X_USER_IDS` にない X アカウントは、持ち主の X アプリの同意画面に進めず断ります。どの ID が許可されているかは、この応答の違いから外に分かります。本人かどうかの守りは、ログインの後の確かめです。
-3. ログインを始めたブラウザに Cookie を置き、X から戻ったときに照らし合わせます。他人が始めたログインの URL を開かされて同意しても、購読もコードも作りません。
-4. X の OAuth 2.0 (PKCE) で本人を確かめ、アプリで選んでいたアカウントと違えば断ります。Webhook の許可を期限前に更新するため `offline.access` を求め、更新トークンを利用者の Worker の Durable Object に保存します。アクセストークンは永続保存しません。
-5. 選んだ種類の購読のうち、まだないものを本人のトークンで期限なしに作り、作ったらすぐ記録します。`tag` は `tweetbox-worker-connect-<Worker の印>-<試みの印>` です (Worker の印は、その Worker の Durable Object に初めて置く乱数。49 文字で、X の `tag` の上限の 200 文字に収まります)。持ち主が手で作った購読はそのまま使い、記録しません。同じ Worker のほかの接続が作った購読も、そのまま使って記録します。作った結果が分からなかった (応答がない、読めない、5xx) ときは一覧し直して確かめ、同じ購読があると言われた (409) ときは一覧の購読を使います。途中で失敗したら、今回作ったものを消して、アプリに失敗を返します。購読を作ってコードを出すまでは、4 分で打ち切ります。
-6. そのアカウントの接続コードを出し、`tweetbox-worker://connect` でアプリへ戻します。このコードは、ログインを始めたアプリの管理キーでしか使えません。同じアプリが同じアカウントで出し直すと、前のコードは使えなくなります (別の端末のコードは残ります。アカウントごとに 4 つまでで、超えると古いものから使えなくなります)。選んだ種類が、つないだ配送先の種類になります。接続し直したときは、前の種類を置き換えます (足すのではありません)。Tweetbox は、受け取る種類をすべて送ります。
+When you enter the URL, select notification types, and connect in Tweetbox, the Worker handles the following steps.
 
-そのアカウントの接続した配送先、使われていない有効なコード、本人を確かめて処理中のログインがどれもなくなると、Worker は自分で作った購読を App-only の Bearer で消します (ログインを始めただけ、X から戻っただけのものは数えません)。同じアカウントに手動の配送先があれば消しません。消せなかった購読と、つながないまま残った購読は、定期の処理 (`triggers.crons`) で消し直します。消し直しが続けて失敗したアカウントは、試す間を 5 分から倍にし、1 日まで延ばします。購読を作り始めたアカウントは、作る途中で処理が打ち切られても残った購読を見つけられるよう、片付けのときにこの Worker の tag の購読を一覧で探して記録に取り込みます。探すときは Webhook で絞らないので、Webhook を付け替えた後も前の購読を拾います。同じ X アプリを使うほかの Worker の購読は、Worker の印が違うので触りません。X の一覧に出るのが遅れることがあるので、この探し直しは、作り始めてから 1 時間たつまで続けます。端末を外したときの片付けは、外す要求を待たせないよう 20 秒で打ち切り、残りは定期の処理で消します。片付けがそのアカウントの購読を消している間や、同じアカウントのほかの端末の接続を処理している間に接続すると、アプリには少し待ってやり直すよう返します (`busy`)。同じアカウントの接続は 1 つずつ処理します (後の接続が使い始めた購読を、先の接続が失敗して戻すときに消さないため)。端末で通知の種類を増やしても購読は増えないので、新しい種類を受け取るには、その種類を選んで接続し直します。
+1. It sends you directly to X's consent screen. The owner removed the intermediate confirmation page on 2026-11-12. Anyone can construct a `/connect` URL. If someone persuades you to open and authorize a URL initiated with their management key, they could receive the code. ADR-0008 explains the conditions and why the owner accepted this risk. X displays the app name and permissions on every consent screen.
+2. It rate-limits each source, counting a visit to `/connect` and a return from X separately. Opening `/connect` starts sign-in, so link previews and similar visits for the same account may add pending sign-ins. Each account can have three. New sign-ins displace the oldest. A callback for a displaced sign-in displays “Start again from Tweetbox.” Reconnect from Tweetbox. If a request exceeds the rate limit or has invalid parameters (e.g. an app version requests a type the Worker does not recognize), the Worker redirects to the app with `rate_limited` or `invalid_request` without contacting X. If it cannot identify the initiating app, it returns a plain-text rejection. X accounts outside `ALLOWED_X_USER_IDS` cannot reach the owner's X app consent screen. This difference in responses reveals which IDs are allowed. The check after sign-in verifies actual ownership.
+3. It sets a cookie in the initiating browser and checks it on return from X. If you open and authorize a sign-in link started in another browser, no subscription or code is created.
+4. It verifies identity through X OAuth 2.0 (PKCE) and rejects any account other than the one selected in the app. To renew webhook authorization before expiry, the Worker requests `offline.access` and stores the refresh token in the Durable Object on the user's Worker. It never persists access tokens.
+5. Using the account owner's token, it creates missing subscriptions for the selected types without an expiration and records each immediately. The `tag` is `tweetbox-worker-connect-<worker-marker>-<attempt-marker>`. The Worker marker is a random value initialized once in the Worker's Durable Object. The 49-character tag fits within X's 200-character limit. The Worker reuses owner-created manual subscriptions without recording them. It reuses and records subscriptions created by other connections on the same Worker. If creation is uncertain (missing or unreadable response, or 5xx), the Worker fetches the list again to verify. On a conflict (409), it uses the listed subscription. If an intermediate step fails, it removes the subscriptions created by this attempt and reports failure to the app. The process from subscription creation through code issuance has a four-minute deadline.
+6. It issues a pairing code for the account and returns to the app via `tweetbox-worker://connect`. Only the management key from the initiating app can redeem the code. Reissuing a code from the same app for the same account invalidates the previous code but preserves codes for other devices. Each account can hold up to four codes. Additional codes invalidate the oldest first. The selection defines the connected destination's notification types. Reconnecting replaces the previous set, so Tweetbox sends every type you want to receive.
 
-気をつけること:
+The Worker deletes its own subscriptions using the app-only bearer token once the account has no connected destinations, valid unused codes, or verified sign-ins in progress. Starting sign-in or returning from X alone does not count. Manual destinations for the same account prevent deletion.
 
-- 同じ種類の既存購読が期限付きなら、Worker は新しく作らずにそれを使います。期限が来ると届かなくなるため、所有者が既存購読を確認します。期限切れ後はアプリから再接続し、必要な購読を作ります。
-- `CONNECT_LIMITER` の `namespace_id` は、同じ Cloudflare のアカウントのほかの Worker と重ねないでください (同じ値の binding は回数を分け合います)。回数は Cloudflare の拠点ごとに数えるので、全体での正確な上限ではありません。
-- 同じブラウザで続けて接続を始めると、前の接続の Cookie が上書きされ、前の接続は失敗します。
+Scheduled cleanup (`triggers.crons`) retries failed deletions and removes subscriptions left by incomplete connections. Repeated failures for an account double the retry interval from five minutes up to one day. For accounts where creation began, cleanup searches the subscription list for this Worker's tag and records matches. This finds subscriptions left by an interrupted operation. The search spans all webhooks so it can recover subscriptions after a webhook change. A distinct Worker marker protects other Workers' subscriptions on the same X app. Because X may take time to list a new subscription, the Worker repeats the search for up to one hour from the start of creation.
 
-確かめていないこと:
+Cleanup on disconnection stops after 20 seconds to keep the request responsive. Scheduled cleanup handles the rest. If cleanup is deleting the account's subscriptions or another device is connecting to that account, the app receives `busy` and should retry shortly. Serializing connections per account prevents rollback of a failed connection from deleting a subscription already used by a later one. Enabling more types on the device does not add subscriptions. Select the new types and reconnect.
 
-- Workers の Free プランで Rate Limiting の binding を使えるか。
-- 本人の認可で作った購読を、App-only の Bearer で消せるか。消せない場合は、一覧で消えたと分かるまで記録に残し、定期の処理で試し続けます。
-- いいねと新しいフォロワーの購読の向き (`inbound`) は、X の OpenAPI に合わせて `filter.direction` で送ります。概要は `filter.qualifiers.direction` と同じものとしています。
-- 新しいフォロワーの購読に要る scope。X の Callback URL に workers.dev のホストを登録できること、ASWebAuthenticationSession の中で Cookie が保たれること (Worker は Cookie の合わない戻りを断るので、接続できたことから分かります) は、実機で確かめました ([記録](https://github.com/twitter-studio/notification-docs/blob/main/docs/operations/2026-11-08-worker-x-login-device-test.md))。
-- 使った後のトークンを取り消すと、本人の認可で作った購読も消えるか (消えないと分かるまで、取り消さない)。
-- `/setup` の確かめの呼び直し (`PUT /2/webhooks/:id`) の答えの `valid` が、確かめの結果か、確かめを始めたことか (X の文書の書き方が 2 通りある)。Worker は確かめの結果として扱います。失敗の答えの状態コードと本文の形も文書にないので、エラーの名前 (`WebhookLimitExceeded`、`CrcValidationFailed`、`UrlValidationFailed`、`DuplicateUrlFailed`) が本文にあるかだけを見ます。2026-11-09 に、上限のときの本文に `WebhookLimitExceeded` があることを、本物の X で確かめました。ほかの名前は確かめていません。
-- X が Webhook の URL を整えて保存するか。Worker は URL の形を揃えて比べます。
-- 許可していないアカウントの `/setup` のログインで呼ぶ `GET /2/users/me` が、X の課金の対象になるか。
+### Operational cautions
+
+- If an existing subscription of the same type expires, the Worker reuses it until expiry. Delivery then stops. The owner should check the existing subscriptions. After expiry, reconnect from the app to create the required subscriptions.
+- Keep `CONNECT_LIMITER`'s `namespace_id` unique among Workers in the same Cloudflare account. Bindings with the same value share a counter. Cloudflare counts separately per location, so the limit is approximate globally.
+- Starting a second connection in the same browser overwrites the first connection's cookie and causes the first connection to fail.
+
+### Open questions
+
+- Whether the Workers Free plan supports the rate limiting binding.
+- Whether an app-only bearer token can delete subscriptions created with user authorization. If deletion fails, the Worker retains the record and keeps retrying on schedule until the subscription disappears from the list.
+- The direction of like and new follower subscriptions (`inbound`) goes in `filter.direction` per X's OpenAPI definition. We assume it corresponds to `filter.qualifiers.direction` in the overview.
+- Which scopes are required for new follower subscriptions. A [device test](https://github.com/twitter-studio/notification-docs/blob/main/docs/operations/2026-11-08-worker-x-login-device-test.md) confirmed that X accepts a workers.dev host for its callback URL and that cookies persist in ASWebAuthenticationSession. Successful pairing demonstrates this because the Worker rejects a callback with a mismatched cookie.
+- Whether revoking a token after use also removes subscriptions created with the user's authorization. Do not revoke it until you establish that the subscriptions survive.
+- Whether `valid` in the `/setup` reverification response (`PUT /2/webhooks/:id`) reports the result or just the start of verification. X's documentation describes both interpretations. The Worker treats it as the result. The documentation also leaves failure status codes and body formats unspecified. The Worker checks the body for `WebhookLimitExceeded`, `CrcValidationFailed`, `UrlValidationFailed`, or `DuplicateUrlFailed`. On 2026-11-09, a live X test confirmed `WebhookLimitExceeded` in the response body at the limit. We have not verified the other names.
+- Whether X normalizes webhook URLs before storing them. The Worker normalizes URLs before comparison.
+- Whether X charges for `GET /2/users/me` during a `/setup` sign-in by a disallowed account.

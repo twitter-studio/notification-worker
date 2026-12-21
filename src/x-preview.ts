@@ -7,8 +7,8 @@ export const PreviewImage = z.string().refine((value) => profileImageOf(value) =
 export const XNotificationPreview = z.strictObject({
   author: PreviewHandle,
   excerpt: z.string().min(1).max(280),
-  // 通知を起こしたアカウントの表示名とアイコン。アプリの通知拡張が、送った人の Communication Notifications に使う
-  // (中継の ADR-0009)。形は displayNameOf と profileImageOf で確かめてから入れる。
+  // The app's notification extension uses the actor's display name and avatar for Communication
+  // Notifications (relay ADR-0009). Validate them with displayNameOf and profileImageOf.
   author_name: PreviewName.optional(),
   author_image: PreviewImage.optional(),
 });
@@ -18,7 +18,8 @@ export const Profile = z.object({
   username: PreviewHandle.optional().catch(undefined),
   name: z.string().optional().catch(undefined),
   profile_image_url: z.string().optional().catch(undefined),
-  // 国ごとに表示を止めたアカウント。表示名とアイコンは出さない (@ユーザー名は今までどおり)。
+  // For accounts withheld in some countries, omit the display name and avatar but keep the
+  // username.
   withheld: z.unknown().optional(),
 });
 const MAX_EXCERPT_LENGTH = 280;
@@ -86,7 +87,8 @@ async function lookup<T>(
   try {
     const response = await fetch(url, {
       headers: { Authorization: `Bearer ${bearer}` },
-      // Workers は "error" を実装していない (#33)。manual で Location を追わず、3xx は下で拒否する。
+      // Workers lacks redirect mode "error" (#33). Use manual mode to avoid following Location and
+      // reject 3xx below.
       redirect: "manual",
       signal,
     });
@@ -125,7 +127,10 @@ async function lookup<T>(
   }
 }
 
-/** DM の送った人。端末の鍵で暗号化した中身にだけ入れ、中継には平文で送らない。 */
+/**
+ * Include DM sender details only in data encrypted for the device. Never send them to the relay in
+ * plain text.
+ */
 export type DmSender = {
   id: string;
   name?: string | undefined;
@@ -140,7 +145,10 @@ const DmSenderProfile = z.object({
 });
 const MAX_DISPLAY_NAME_LENGTH = 100;
 
-/** 表示名から制御文字と書字方向の制御を除く。X の表示名は 50 文字までなので、長すぎるものは使わない。 */
+/**
+ * Strip control characters and bidi controls from display names. Skip names over X's 50-character
+ * limit.
+ */
 function displayNameOf(name: string | undefined): string | undefined {
   const line = name
     ?.replace(/(?!\s)[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, "")
@@ -149,14 +157,15 @@ function displayNameOf(name: string | undefined): string | undefined {
   return line && line.length <= MAX_DISPLAY_NAME_LENGTH ? line : undefined;
 }
 
-/** アイコンは X の画像の配信元の https の URL だけを使う (端末がこの URL から画像を取る)。 */
+/** Accept only HTTPS avatar URLs on X's image host because the device fetches the image itself. */
 function profileImageOf(value: string | undefined): string | undefined {
-  // 末尾が空の `?` や `#` も、クエリやフラグメントとして使わない (中継の ADR-0009 と同じ)。
+  // Reject even an empty trailing query or fragment delimiter, matching relay ADR-0009.
   if (value === undefined || value.length > 512 || value.includes("?") || value.includes("#"))
     return undefined;
   try {
     const url = new URL(value);
-    // 正規化で百分率符号化されて伸びることがあるので、端末が受ける長さは正規化の後に見る。
+    // Check the device's length limit after normalization because percent encoding can lengthen the
+    // URL.
     return url.href.length <= 512 &&
       url.protocol === "https:" &&
       url.hostname === "pbs.twimg.com" &&
@@ -173,7 +182,7 @@ function profileImageOf(value: string | undefined): string | undefined {
   }
 }
 
-/** ユーザーの記録 (User Lookup の `data`、Webhook の `users[id].data`) から、DM の送った人を読む。 */
+/** Read the DM sender from User Lookup data or the webhook's users[id].data. */
 export function dmSenderFrom(senderID: string, value: unknown): DmSender | undefined {
   const profile = DmSenderProfile.safeParse(value);
   if (!profile.success || profile.data.id !== senderID) return undefined;
@@ -188,8 +197,8 @@ export function dmSenderFrom(senderID: string, value: unknown): DmSender | undef
 }
 
 /**
- * DM の送った人の名前、@ユーザー名、アイコンを引く。暗号化して受け手の端末にだけ届けるので、
- * アカウントの公開設定にかかわらず、X から取得した送信者情報を使う。
+ * Look up the DM sender's name, username, and avatar regardless of profile visibility. The sender
+ * details are encrypted for the recipient's device only.
  */
 export async function lookupDmSender(
   senderID: string,
@@ -310,7 +319,7 @@ function previewActor(authorID: string, users: readonly unknown[]): Actor {
   for (const user of users) {
     const profile = Profile.safeParse(user);
     if (!profile.success || profile.data.id !== authorID) continue;
-    // 同じ人の記録が複数あれば、どれか 1 つでも表示を止めていれば、表示名とアイコンは出さない。
+    // If any record for the same user indicates withholding, omit the display name and avatar.
     if (profile.data.withheld != null) withheld = true;
     if (actor.author === undefined && profile.data.username)
       actor = {

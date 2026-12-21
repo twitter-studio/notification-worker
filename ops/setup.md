@@ -1,41 +1,40 @@
-# 自分の Worker をアプリから設定する
+# Configure your Worker from the app
 
-初回設定、通知の種類、複数端末の追加、接続解除は [アプリからの接続手順](production-setup.md) を使います。配置は [Deploy to Cloudflare](../README.md#deploy-to-cloudflare-のボタンで配置する)、監視は [運用手順](README.md) を参照します。開発用アプリでも、`RELAY_URL` をそのアプリが登録した中継へ合わせて同じ接続手順を使います。
+See [Connect Tweetbox to your Worker](production-setup.md) for initial setup, selecting notification types, adding devices, and disconnecting. See [Deploy to Cloudflare](../README.md#use-the-deploy-to-cloudflare-button) for deployment and the [operations guide](README.md) for monitoring. Development builds follow the same pairing procedure. Match `RELAY_URL` to the relay where the build registered the device.
 
-ローカルで本人 OAuth トークンを保存する CLI、期限付き・継続購読の CLI、接続コードの発行は廃止しました。過去の試験結果は [初回接続 CLI の検証記録](../docs/verification/2026-11-05-user-setup-cli.md) に残しています。現在の利用者へそのコマンドを案内しません。
+We retired the CLI that stored user OAuth tokens locally, the CLI for time-limited and ongoing subscriptions, and manual issuance of pairing codes. The [initial setup CLI verification record](../docs/verification/2026-11-05-user-setup-cli.md) preserves historical test results. Do not direct current users to those commands.
 
-## 鍵の更新と完全な削除
+## Rotate keys or remove the integration
 
-- 中継の資格情報はアプリから入れ替えます。古い値は直ちに無効になるため、接続済み Worker への更新結果と各端末の通知を確認します。
-- App-only Bearer を変える場合は、同じ X アプリを使うほかの Worker も確認します。値をチャット・ログ・リポジトリへ残しません。本人トークンは接続の都度取得し、ローカルへ保存しません。
-- 完全にやめる場合は、各アカウントの全接続を解除し、Worker が作った購読がなくなったことを確認します。手動購読は所有者が別途確認します。その後、専用かつ不要な Webhook・Worker・Queue・ローカルの秘密を、承認した範囲だけ削除します。
+- Rotate the relay credential from the app. The old credential becomes invalid immediately. Check the update result for each connected Worker and verify notifications on every device.
+- When changing the app-only bearer token, check other Workers using the same X app. Keep the value out of chat, logs, and repositories. Obtain the user's token during each connection and never store it locally.
+- For permanent removal, disconnect all devices for every account and confirm that no Worker-created subscriptions remain. The owner should check manual subscriptions separately. Then delete only approved, dedicated webhooks, Workers, queues, and local secrets that are no longer needed.
 
-## X の Client Secret を更新する
+## Rotate the X client secret
 
-1. 同じ X アプリを使う Worker・Webhook・アカウントを列挙し、停止範囲と再開条件について所有者の承認を得ます。
-2. 計画的な更新では各端末の接続を解除し、Worker 所有の購読の片付けを待ちます。手動購読は[停止・回復手順](manual-subscription-cleanup.md)で停止し、対象購読の不在を確認します。
-3. 利用者 Worker の Queue が空になったことを確認し、承認した配置で X/mock の入口を無効にします。`/health` は200、両 Webhook 入口は404、Queue の件数・bytes は0であることを確認します。
-4. 所有者が X の Client Secret を再発行し、対象の全 Worker の `X_OAUTH2_CLIENT_SECRET` を承認した経路で更新します。値を表示せず、`X_EVENT_ID_SECRET` は変えません。古い Secret のまま受信を再開しません。
-5. X の入口を有効にして `/setup` から Webhook の CRC を再確認します。有効と確認できなければ接続を再開せず、停止構成を維持して新しい Secret と対象アプリを照合します。
-6. 各アカウント・端末を再接続し、Worker 経由テスト通知と実イベントの到達を確認します。以前の手動購読のうち必要な種類はアプリで選びます。他用途の購読はその所有者の手順で復旧します。
+1. List Workers, webhooks, and accounts using the same X app. Obtain owner approval for the scope of the pause and the conditions for resuming.
+2. For a planned rotation, disconnect each device and wait for cleanup of Worker-owned subscriptions. Follow the [shutdown and recovery procedure](manual-subscription-cleanup.md) for manual subscriptions and verify the target subscriptions are gone.
+3. Confirm that the user's Worker queue has drained. Disable the X and mock endpoints in an approved deployment. Check for 200 on `/health`, 404 on both webhook endpoints, and zero messages and bytes in the queue.
+4. Have the owner regenerate the X client secret. Update `X_OAUTH2_CLIENT_SECRET` on every affected Worker through an approved channel. Never display the value. Leave `X_EVENT_ID_SECRET` unchanged. Do not resume receiving events with the old secret.
+5. Enable the X endpoint and recheck the webhook CRC through `/setup`. If verification fails, keep connections paused, maintain the shutdown configuration, and check the new secret against the target app.
+6. Reconnect each account and device and verify delivery of a test notification through the Worker and a live event. In the app, select any types still needed from previous manual subscriptions. Restore unrelated subscriptions using their owners' procedures.
 
-漏えい時は Queue が空になるのを待たず先に失効・入口停止し、通知欠落を許容して止めます。再開は所有者が承認し、保存してある古い Secret や旧ジョブを無条件に戻しません。
+If a secret leaks, revoke it and disable the endpoints immediately, even if this means missing notifications. Do not wait for the queue to drain. Obtain owner approval to resume. Never blindly restore old secrets or queued jobs.
 
-## 通知プレビュー
+## Notification previews
 
-1. プレビューに対応した運営 API が稼働していることを確認する。利用者 Worker を対応版へ更新し、自分の Wrangler 設定の `vars` に `ENABLE_X_NOTIFICATION_PREVIEW="true"` を追加する。リポジトリの設定 (`wrangler.jsonc`、`wrangler.example.jsonc`) には置いていないので、追加しないとプレビューは有効にならない。
-2. イベントに投稿者の情報がない場合も表示するには、同じ X アプリの App-only Bearer Token を利用者 Worker の `X_PREVIEW_BEARER_TOKEN` secret に置く。X の利用料を確認してから設定する。Worker は情報が欠けているイベントでだけユーザー照会を1回試す。運営や GitHub にトークンを渡さない。いいね・リツイートで元のツイートがイベントにない場合、`ENABLE_X_POST_PREVIEW_LOOKUP="true"` を追加すると該当する投稿を照会する。この設定を省略すると Post Lookup は行わない。DM の本文表示を設定した端末がある場合は、送った人を端末の鍵で暗号化した中身に入れる。通常の DM は Webhook の `users` を使い、X Chat と、`users` にない通常の DM だけを、送った人ごとに 1 回照会する (#73)。[X の User Lookup](https://docs.x.com/x-api/users/get-user-by-id)
-3. メンションと直接返信を1件ずつ送り、各端末の通知に @ユーザー名と抜粋が出ること、タップで対象の投稿が開くことを確認する。投稿者を確認できない場合は定型文で届く。
+1. Verify the operator is running a relay API version that supports previews. Update your Worker to a compatible version and add `ENABLE_X_NOTIFICATION_PREVIEW="true"` to `vars` in your Wrangler configuration. The repository's `wrangler.jsonc` and `wrangler.example.jsonc` omit this setting, so previews stay off until you add it.
+2. To display author information missing from events, check X usage charges first, then set the Worker's `X_PREVIEW_BEARER_TOKEN` secret to the app-only bearer token for the same X app. The Worker attempts one [X User Lookup](https://docs.x.com/x-api/users/get-user-by-id) only when information is missing. Never pass the token to the operator or GitHub. Add `ENABLE_X_POST_PREVIEW_LOOKUP="true"` to look up the original tweet when missing from a like or retweet event. Omitting this setting disables Post Lookup. For devices with DM text previews enabled, the Worker includes sender information in the payload encrypted with the device's key. It uses webhook `users` for regular DMs and performs one lookup per sender only for X Chat and regular DMs missing the sender in `users` (#73).
+3. Send one mention and one direct reply. On each device, verify that the notification shows the @username and excerpt and that tapping opens the correct post. If the author cannot be verified, the notification uses generic text.
 
-プレビュー非対応の版に戻す場合は、まず対応版のまま `ENABLE_X_NOTIFICATION_PREVIEW="false"` を反映する。利用者 Worker と運営 API の両 Queue で待機中・遅延中のジョブがなくなったことを確認してから旧版へ戻す。旧版はプレビュー付きの要求や待機ジョブを受け付けない。表示名とアイコン (`author_name`、`author_image`) を送る版の Worker は、それを受け付けない中継に送ると、プレビュー付きの通知ごと断られて届かない。中継はこの項目を受け付ける版 (notification-service #80) より前に戻さない (#79)。
+Before rolling back to a version without preview support, apply `ENABLE_X_NOTIFICATION_PREVIEW="false"` on the compatible version. Check that both the user's Worker queue and the operator's API queue have no pending or delayed jobs. Only then roll back. Older versions reject requests and pending jobs containing previews. If the Worker sends display names and avatars (`author_name`, `author_image`) to an incompatible relay, it rejects the entire notification. Never roll back the relay past the version supporting these fields (notification-service #80, see #79).
 
-フォロー通知では、プレビューの設定やアカウントの公開設定にかかわらず、フォロー元の有効な @ユーザー名を中継と APNs に渡します。表示名とプロフィール画像も表示するには、対応する中継 ([notification-service #119](https://github.com/twitter-studio/notification-service/issues/119)) を先に配置し、利用者 Worker を更新して `ENABLE_X_NOTIFICATION_PREVIEW="true"` にします。Worker の Queue に待機中の通知も、プレビューを無効にした後は表示名と画像を省いて送ります。フォロー通知では Webhook 内の情報だけを使い、`X_PREVIEW_BEARER_TOKEN` があっても追加照会は行いません。
+For follow notifications, the Worker passes a valid follower @username to the relay and APNs regardless of preview settings or account visibility. To display names and profile photos, deploy the [compatible relay (notification-service #119)](https://github.com/twitter-studio/notification-service/issues/119) first. Then update the Worker and set `ENABLE_X_NOTIFICATION_PREVIEW="true"`. Disabling previews strips display names and images even from notifications already waiting in the Worker's queue. Follow notifications use only webhook data. The Worker performs no additional lookups even when `X_PREVIEW_BEARER_TOKEN` is set.
 
-フォロー通知を受け取ったら、取得できた表示名・画像と本文の @ユーザー名が同じ人のものか確かめます。表示制限がある場合は @ユーザー名だけ、ユーザー名も確認できない場合は定型文になります。中継が 422 を返した場合は、同じイベント ID でまず表示名と画像を省き、さらに 422 が返れば @ユーザー名も省いて送ります。旧版に戻す前は、利用者 Worker と運営 API の両 Queue で待機中・遅延中のフォロージョブを処理し終えてください。
+When you receive a follow notification, verify that the available display name and image match the @username in the body. Visibility restrictions leave only the @username. If the username also cannot be verified, expect generic text. On a relay 422, the Worker retries with the same event ID, first omitting the name and image. On another 422, it also omits the @username. Drain pending and delayed follow jobs on both the user's Worker and the operator's API before rolling back.
 
-プレビューが定型文になる場合は、Worker ログの `x_preview_lookup` で照会結果と HTTP ステータスを確認する。照会に使ったユーザー ID、URL、本文、資格情報はログに記録しない。
-照会ログがない場合は、プレビューの設定、照会用 secret、イベントに本文があるかを確認する。展開済みの投稿者情報だけでプレビューを作れた場合も、照会ログは出ない。
+If a preview falls back to generic text, check `x_preview_lookup` in the Worker logs for lookup results and HTTP status. Never log the user ID, URL, body, or credentials used in the lookup. If no lookup log appears, check preview settings, the lookup secret, and whether the event contains text. When expanded author data suffices to generate a preview, there is no lookup log.
 
-X の Webhook が 422 を返した場合は、Worker ログの `x_webhook_validation_rejected` で検証段階と項目を確認する。項目名は固定リストに限り、配列の添字は `*` で表す。入力値や生の検証エラーは記録しない。
+If the X webhook returns 422, check `x_webhook_validation_rejected` in the Worker logs for the validation stage and field. The Worker logs only allowlisted field names, marking array indices as `*`. It never records input values or raw validation errors.
 
-最上位の形式で失敗した場合は `shape` も確認する。最上位と `data` の種類、および固定リストにある目印の有無だけを記録する。目印の値とリストにないキーは記録しない。
+For top-level format failures, also check `shape`. The Worker records the types of the top-level value and `data` and the presence of predefined markers. It omits marker values and unlisted keys.

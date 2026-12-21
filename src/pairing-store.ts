@@ -20,7 +20,10 @@ type PairingRoute = {
   eventTypes?: NotificationType[];
   dmPreviewKey?: string;
 };
-/** アプリに返すルートの設定。鍵の値は返さない (端末はもう持っていて、応答から鍵が漏れる経路を増やさない)。 */
+/**
+ * Route settings returned to the app. The device already holds its key, so omit it to avoid
+ * exposing it in responses.
+ */
 export type RouteSettings = {
   event_types: readonly NotificationType[];
   dm_preview: boolean;
@@ -39,14 +42,20 @@ function routeSettings(route: PairingRoute): RouteSettings {
   };
 }
 
-/** ルートごとに、この時間のうちに書き換えられる回数。アプリの不具合で書き続けても、配送が読む Durable Object を詰まらせない。 */
+/**
+ * Limit writes per route in this window so a faulty client cannot starve delivery reads from the
+ * Durable Object.
+ */
 const settingsWindow = 10 * 60_000;
 const settingsWritesPerWindow = 30;
 
 export type StoredRoute = PairingRoute & {
-  /** このルートをつないだコードのハッシュ。接続のログインの許可を、その接続でつないだルートにだけ移すために使う。 */
+  /** Bind the connection login grant to the route paired with this code using its hash. */
   pairedCode?: string;
-  /** 最後に接続した時刻と、X のログインで出したコードでつないだか。持ち主が一覧で、覚えのない接続を見つけるため (#51)。 */
+  /**
+   * Record the most recent connection time and whether the code came from X login to help owners
+   * spot unfamiliar connections (#51).
+   */
   connectedAt?: number;
   viaLogin?: boolean;
   nextTestAt?: number;
@@ -54,47 +63,54 @@ export type StoredRoute = PairingRoute & {
   settingsWrites?: number;
   settingsWindowEndsAt?: number;
 };
-/** X のログインの途中の状態。verifier は PKCE のもので、Worker の外へ出さない。 */
+/** Pending X login. Keep the PKCE verifier inside the Worker. */
 export type Login = {
   oauthScopes?: string[];
   state: string;
   verifier: string;
-  /** ログインを始めたブラウザに置いた Cookie のハッシュ。別のブラウザで終えたログイン (罠のリンク) を断る。 */
+  /**
+   * Reject callbacks from another browser by matching the hash of the initiating browser's cookie.
+   */
   browserHash: string;
-  /** ログインを始めたアプリの管理キーのハッシュ。出すコードをこれに結び付ける。 */
+  /** Bind the code to the hash of the initiating app's management key. */
   managementHash: string;
   appState: string;
   recipient: string;
   eventTypes: NotificationType[];
   redirectURI: string;
   expires: number;
-  /** 接続の後、続けて DM 通知の本文の設定にこのログインの許可を使う (ADR-0009 の 2026-11-12 の変更)。 */
+  /**
+   * Reuse the login grant for DM preview setup immediately after pairing (ADR-0009, 2026-11-12).
+   */
   dmPreview?: boolean;
-  /** X から戻った (使い切り)。 */
+  /** The callback from X was consumed. */
   used?: boolean;
   /**
-   * 本人を確かめた後、購読を作ってコードを出すまでの期限。この間は、そのアカウントの購読を片付けで消さない。
-   * 始めただけのログインや、本人を確かめる前のログインは守らない (外から `/connect` や戻り先を開くだけで、片付けを止められてしまうため)。
+   * Protect the account's subscriptions from cleanup after identity verification until the code
+   * issuance deadline. Protecting unverified logins would let anyone block cleanup by opening
+   * /connect or its callback.
    */
   processingUntil?: number;
 };
-/** `/setup` の X のログインの途中の状態。verifier は PKCE のもので、Worker の外へ出さない。 */
+/** Pending X login for /setup. Keep the PKCE verifier inside the Worker. */
 export type SetupLogin = {
   state: string;
   verifier: string;
-  /** ログインを始めたブラウザに置いた Cookie のハッシュ。別のブラウザで終えたログイン (罠のリンク) を断る。 */
+  /**
+   * Reject callbacks from another browser by matching the hash of the initiating browser's cookie.
+   */
   browserHash: string;
   redirectURI: string;
   expires: number;
 };
-/** 消せなかった購読を、次に消し直す時刻。失敗が続くほど間を延ばす。 */
+/** Next deletion attempt. Increase the delay after repeated failures. */
 type Backoff = { failures: number; next: number };
 /**
- * 確かめの印を付けてから、一覧で探して印を外せるまでの時間。X の一覧に作った購読が出るまでの遅れを確かめていないので、
- * 長めに取る (印を付けた直後の一覧に出ていなくても、印を外さない)。
+ * Wait before clearing the reconciliation marker after a list check. X's listing delay is unknown,
+ * so a subscription missing immediately after creation may still appear later.
  */
 const unsureSettle = 60 * 60_000;
-/** X でログインして出すコードの、アカウントごとの数。1 つのアカウントにつなげるルートの数と揃える。 */
+/** Limit X login codes per account to the number of routes the account can pair. */
 const loginCodesPerAccount = 4;
 type Reservation = { routeID: string; managementHash: string; cancelled?: boolean };
 type Code = {
@@ -103,11 +119,14 @@ type Code = {
   proofKey: string;
   expires: number;
   /**
-   * X でログインして出したコードは、ログインを始めたアプリの管理キーでしか使えない (アプリの PKCE)。
-   * コードがカスタムスキームやログから漏れても、管理キーを持たない人はルートを足せない。
+   * Only the initiating app's management key can redeem a code from X login (app-side PKCE).
+   * Leaking a code through a custom URL scheme or logs cannot add a route without the key.
    */
   managementHash?: string;
-  /** X でログインしたときに選んだ種類。つないだルートの初めの種類にする (購読を作った種類と揃える)。 */
+  /**
+   * Initialize the paired route with the event types selected during X login to match its
+   * subscriptions.
+   */
   eventTypes?: NotificationType[];
   usedBy?: Reservation;
   reservations?: Reservation[];
@@ -120,12 +139,12 @@ declare global {
   }
 }
 
-/** 手動の配送先のうち、ルートの変更と重なりを比べるもの。鍵は重なりを除く前の値。 */
+/** Manual destinations for route conflict checks, including keys before deduplication. */
 type ManualRoutes = { tokens: { recipient: string; token: string }[]; dmPreviewKeys: string[] };
 
 /**
- * ルートに変更を当てた結果を決める。保存はしない。
- * Durable Object の中の `env` と時刻はテストから変えられないので、重なりと回数の判定をここに切り出して試す。
+ * Evaluate a route change without saving it. Isolate collision and rate checks for testing because
+ * tests cannot control the Durable Object's env or clock.
  */
 export function applyRouteChanges(
   route: StoredRoute,
@@ -138,8 +157,9 @@ export function applyRouteChanges(
   | { kind: "limited" }
   | { kind: "unchanged" }
   | { kind: "changed"; route: StoredRoute } {
-  // 生の値どうしで比べる。管理キーで認証した後の Durable Object の中の比較で、値は 256 ビットの乱数なので、時間の差から値は探れない。
-  // 同じアカウントで同じ資格情報を2つ持つと、同じ端末に二重に届く。鍵が重なると、どの端末の鍵か決まらない。
+  // Compare the random 256-bit values inside the Durable Object after management key
+  // authentication. Reusing a credential within an account would deliver twice to the same device.
+  // Reusing a key would make device ownership ambiguous.
   if (
     (changes.token !== undefined &&
       [...manual.tokens, ...others].some(
@@ -156,7 +176,8 @@ export function applyRouteChanges(
   if (changes.dmPreviewKey === null) delete next.dmPreviewKey;
   else if (changes.dmPreviewKey !== undefined) next.dmPreviewKey = changes.dmPreviewKey;
   if (JSON.stringify(next) === JSON.stringify(route)) return { kind: "unchanged" };
-  // 鍵を外す・種類を減らすだけの変更は数えない。上限に達した後でも、受け取るものを絞れるようにする。
+  // Exempt changes that only remove a key or disable types. Users must be able to restrict delivery
+  // even at the limit.
   const current = new Set(route.eventTypes ?? defaultNotificationTypes);
   const narrowing =
     next.token === route.token &&
@@ -173,15 +194,18 @@ export function applyRouteChanges(
   return { kind: "changed", route: next };
 }
 
-/** 接続のログインで得た、DM 通知の本文の設定に使う X の読み取りトークン。 */
+/** X read token from the connection login for DM preview setup. */
 export type DMPreviewGrant = {
   accessToken: string;
   userID: string;
   expires: number;
-  /** その接続で出したコードのハッシュ。そのコードでつないだルートにだけ移せる。 */
+  /** Only the route paired with the code matching this hash can receive the grant. */
   codeHash: string;
 };
-/** 接続のログインの許可を、本文の設定に使える時間。アプリは接続を終えるとすぐに設定を始める。 */
+/**
+ * Lifetime of the connection grant for DM preview setup. The app starts setup immediately after
+ * pairing.
+ */
 export const dmPreviewGrantLifetime = 20_000;
 
 type StoredAuthorization = Authorization | { reauthorizationRequired: true; scopes: string[] };
@@ -249,7 +273,7 @@ export class PairingStore extends DurableObject<Env> {
       this.ctx.storage.kv.put("x_authorizations", before);
       const result = await refreshAuthorization(grant, this.env);
       const current = this.authorizations();
-      // 待っている間に再接続が新しい許可を保存していたら、古い更新の結果で戻さない。
+      // Do not overwrite a newer grant saved during reconnection while this refresh was pending.
       const pending = current[recipient];
       if (!pending || !("attempt" in pending) || pending.attempt !== attempt) continue;
       if (result.kind === "refreshed") current[recipient] = result.grant;
@@ -278,9 +302,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * 接続のログインで得た読み取りトークン。接続した管理キーと本人で引き、本文の設定を始めたら、その要求に移す。
-   * メモリだけに置き、ストレージに書かない (トークンを保存しない。ADR-0009)。Durable Object が入れ替わると失われ、
-   * アプリはブラウザでのログインに戻る。
+   * Index read tokens by management key and user. Transfer the token to the DM preview setup
+   * request when setup begins. Keep tokens in memory only (ADR-0009). If the Durable Object is
+   * replaced, the app falls back to browser login.
    */
   private readonly dmPreviewGrants = new Map<string, DMPreviewGrant>();
 
@@ -292,15 +316,15 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * 接続のログインの後、本文の設定に使う許可を置く。同じ管理キーと本人の前の許可は置き換える。
-   * 期限は、渡された値にかかわらず、置いた時から `dmPreviewGrantLifetime` までに切り詰める。
+   * Replace any prior grant for this management key and user after login. Cap its lifetime at
+   * dmPreviewGrantLifetime from now, regardless of the supplied expiry.
    */
   holdDMPreviewGrant(managementHash: string, recipient: string, grant: DMPreviewGrant): void {
     const grants = this.liveGrants();
     const key = `connect\n${managementHash}\n${recipient}`;
     grants.delete(key);
-    // 外から何度でもログインできるので、数に上限を付ける。外すのは、まだ移していない古いものだけ。
-    // 移した許可は、アプリが `/finish` を呼ぶのを待っているので外さず、新しい許可を持たない (アプリはブラウザに戻る)。
+    // Cap grants because logins can be started repeatedly. Evict only old unclaimed grants. Protect
+    // those waiting for /finish, even if a new grant has to fall back to browser login.
     while (grants.size >= 16) {
       const oldest = [...grants.keys()].find((item) => item.startsWith("connect\n"));
       if (oldest === undefined) return;
@@ -313,7 +337,10 @@ export class PairingStore extends DurableObject<Env> {
     this.armCleanup();
   }
 
-  /** 本文の設定を始めたとき、その管理キーと本人の許可を、この要求に移す。許可がなければ false。 */
+  /**
+   * Transfer the grant for this management key and user to the setup request. Return false if no
+   * grant exists.
+   */
   claimDMPreviewGrant(claim: {
     managementHash: string;
     recipient: string;
@@ -324,8 +351,9 @@ export class PairingStore extends DurableObject<Env> {
     const grants = this.liveGrants();
     const key = `connect\n${claim.managementHash}\n${claim.recipient}`;
     const grant = grants.get(key);
-    // そのログインで出したコードでつないだルートにだけ移す。`/connect` の管理キーのハッシュは外から指定できるので、
-    // 同じ管理キーで前からルートを持つ人 (手放した古い端末など) が、本人のログインの許可を横から使えないようにする。
+    // The management key hash in /connect is caller-supplied. Require the route paired with this
+    // login's code so an existing route with the same key, such as a device no longer owned by the
+    // user, cannot claim the new grant.
     const route = this.read().routes.find(
       (item) =>
         item.routeID === claim.routeID &&
@@ -342,7 +370,7 @@ export class PairingStore extends DurableObject<Env> {
     return true;
   }
 
-  /** 本文の設定を終える (またはやめる) とき、その要求に移した許可を取り出す。使い切り。 */
+  /** Consume the grant once when DM preview setup finishes or is cancelled. */
   takeDMPreviewGrant(
     routeID: string,
     managementHash: string,
@@ -376,7 +404,10 @@ export class PairingStore extends DurableObject<Env> {
     this.armCleanup(sessions);
   }
 
-  /** いちばん早く切れる要求か許可の時刻に、片付けの alarm を置く。期限の切れたトークンをメモリに残さない。 */
+  /**
+   * Set the cleanup alarm for the earliest request or grant expiry to keep expired tokens out of
+   * memory.
+   */
   private armCleanup(sessions = this.dmPreviews()): void {
     const times = [
       ...sessions.map((item) => item.expires),
@@ -479,13 +510,13 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * 同じアカウントの前のコードを消して、新しいコードを置く。X でログインして出すコードは、同じアプリのものだけを消す
-   * (同じアカウントで 2 台をほぼ同時につないでも、先の端末のコードを消さない)。出せなければ false。
+   * Replace the previous pairing code for this account. For X login, replace only codes issued to
+   * the same app so two devices can pair concurrently. Return false if issuance fails.
    */
   issue(code: Code): boolean {
     return this.ctx.storage.transactionSync(() => {
-      // 片付けがそのアカウントの購読を消している間は出さない。出したコードでつないだ端末が、消されている購読を当てにする。
-      // 片付けは、有効なコードがあれば始まらない (`inUse`) ので、コードが出た後に消し始めることはない。
+      // Block issuance during cleanup to avoid pairing a device that needs a subscription being
+      // deleted. After issuance, inUse protects subscriptions while the code is valid.
       if ((this.releasing()[code.recipient] ?? 0) > Date.now()) return false;
       const state = this.read();
       state.codes = state.codes.filter(
@@ -493,7 +524,8 @@ export class PairingStore extends DurableObject<Env> {
           entry.expires > Date.now() &&
           (entry.recipient !== code.recipient || entry.managementHash !== code.managementHash),
       );
-      // 管理キーを変えて X のログインを繰り返し、全体の枠を 1 つのアカウントで埋めないよう、古いものから消す。
+      // Evict oldest codes first so repeated X logins with changing management keys cannot fill the
+      // global quota for one account.
       if (code.managementHash !== undefined) {
         const bound = state.codes.filter(
           (entry) => entry.recipient === code.recipient && entry.managementHash !== undefined,
@@ -540,8 +572,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * 管理者の一覧。端末が自分で選んだ種類と、DM プレビューの有無も出し、DM を受け取っている端末を外せるようにする。
-   * X のログインでつないだものと、つないだ時刻も出す (ログインの URL を開かされて足されたルートに、持ち主が気づけるように)。
+   * List selected types and DM preview status so admins can remove devices receiving DMs. Include
+   * the login method and connection time so owners can spot routes added through unsolicited login
+   * links.
    */
   list(): ({
     x_user_id: string;
@@ -553,7 +586,7 @@ export class PairingStore extends DurableObject<Env> {
       x_user_id: route.recipient,
       route_id: route.routeID,
       ...routeSettings(route),
-      // この版より前につないだルートは、どうつないだか記録がない (null)。
+      // Routes paired before login methods were tracked have a null method.
       x_login: route.viaLogin ?? null,
       connected_at:
         route.connectedAt === undefined ? null : new Date(route.connectedAt).toISOString(),
@@ -588,7 +621,7 @@ export class PairingStore extends DurableObject<Env> {
           existing.token !== route.token
         )
           return "conflict";
-        // X でログインして接続し直したら、選んだ種類を当てる (購読を作った種類と揃える)。
+        // On reconnection via X login, match the selected types to the new subscriptions.
         if (code.eventTypes !== undefined) existing.eventTypes = code.eventTypes;
         existing.connectedAt = Date.now();
         existing.viaLogin = code.managementHash !== undefined;
@@ -612,7 +645,7 @@ export class PairingStore extends DurableObject<Env> {
           new Set([...all.map((item) => item.recipient), route.recipient]).size > 8
         )
           return "conflict";
-        // ログインを始めたアプリの管理キーに結び付いたコードは、X のログインでしか出さない。
+        // Only X login binds the code to the initiating app's management key.
         state.routes.push({
           ...route,
           ...(code.eventTypes === undefined ? {} : { eventTypes: code.eventTypes }),
@@ -628,8 +661,8 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * ルートを外す。外したルートのアカウントに、接続したルートがもう残っていなければ、そのアカウントを返す。
-   * 呼び出し側は、手動の配送先もなければ、Worker が作った購読を消す。
+   * Remove a route and return its account if no paired routes remain. The caller deletes
+   * Worker-created subscriptions if the account also lacks manual destinations.
    */
   disconnect(routeID: string, managementHash?: string): string | undefined {
     return this.ctx.storage.transactionSync(() => {
@@ -669,12 +702,14 @@ export class PairingStore extends DurableObject<Env> {
     return this.ctx.storage.kv.get<Record<string, string[]>>("subscriptions") ?? {};
   }
 
-  /** 片付けがそのアカウントの購読を消している間の期限。 */
+  /** Deadline for the cleanup process deleting this account's subscriptions. */
   private releasing(): Record<string, number> {
     return this.ctx.storage.kv.get<Record<string, number>>("releasing") ?? {};
   }
 
-  /** 購読を作り始めたアカウントと、その時刻。一覧で探して記録に取り込むまで残す。 */
+  /**
+   * Track each account and when creation started until a list check recovers any subscriptions.
+   */
   private unsure(): Record<string, number> {
     return this.ctx.storage.kv.get<Record<string, number>>("unsure") ?? {};
   }
@@ -684,9 +719,8 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * そのアカウントの購読が、使われているか、使われようとしているか。
-   * 接続したルート、使われていない有効なコード、本人を確かめて処理中のログインのどれかがあれば、消さない。
-   * 手動の配送先は Worker の `env` で見る (呼び出し側)。
+   * Protect subscriptions in use or about to be used by a paired route, valid unused code, or
+   * verified login in progress. The caller checks the Worker's env for manual destinations.
    */
   private inUse(recipient: string, now: number): boolean {
     const state = this.read();
@@ -702,9 +736,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * X のログインの途中の状態を置く。期限の切れたものを除く。
-   * 外から何度でも始められるので、断らずに古いものを置き換える (アカウントごとに 3 つ、全体で 16 まで)。
-   * 断ると、他人が枠を埋めるだけで持ち主がログインできなくなる。
+   * Save pending X login state and prune expired entries. Anyone can initiate login, so evict
+   * oldest entries above the limits (three per account, 16 total). Rejecting new attempts would let
+   * others lock out the owner.
    */
   beginLogin(login: Login): void {
     this.ctx.storage.transactionSync(() => {
@@ -712,8 +746,9 @@ export class PairingStore extends DurableObject<Env> {
       let logins = this.logins().filter((item) =>
         item.processingUntil === undefined ? item.expires > now : item.processingUntil > now,
       );
-      // 処理中のログインは追い出さない。X から戻ったログイン (本人を確かめている途中) は、待っているものがないときだけ追い出す
-      // (`finishLogin` で消えるが、処理が打ち切られると期限まで残るので、全体の数には上限を付ける)。
+      // Never evict processing logins. Evict callbacks awaiting identity verification only if no
+      // pending logins remain. finishLogin normally clears them, but interrupted requests can
+      // linger until expiry, so keep a global cap.
       const waiting = logins.filter((item) => item.processingUntil === undefined && !item.used);
       const same = waiting.filter((item) => item.recipient === login.recipient);
       if (same.length >= 3) logins = logins.filter((item) => item !== same[0]);
@@ -729,8 +764,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * state でログインの途中の状態を引き、使い切りの印を付ける。期限が切れていても返し (`expired`)、アプリへ戻せるようにする。
-   * 見つからなければ書き込まない (認証のない入口から、配送も読む Durable Object へ書き込ませない)。
+   * Look up the login by state and mark it consumed. Return expired logins with the expired flag to
+   * let the app handle them. Avoid writes on misses from this public endpoint because delivery
+   * reads the same Durable Object.
    */
   takeLogin(state: string): { login?: Login; expired?: boolean } {
     return this.ctx.storage.transactionSync(() => {
@@ -749,9 +785,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * `/setup` の X のログインの途中の状態を置く。期限の切れたものを除き、16 を超えたら古いものから置き換える
-   * (外から何度でも始められるので、断ると、他人が枠を埋めるだけで持ち主が設定できなくなる)。
-   * 接続のログイン (`logins`) とは分けて置く: アカウントにも購読の片付けにも関わらないため。
+   * Store /setup logins separately because they affect neither accounts nor subscription cleanup.
+   * Prune expired entries and evict the oldest above 16 to prevent outsiders filling all slots and
+   * blocking setup.
    */
   beginSetup(login: SetupLogin): void {
     this.ctx.storage.transactionSync(() => {
@@ -764,8 +800,8 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * state で `/setup` のログインを引き、消す (使い切り)。期限が切れていても返す (`expired`)。
-   * 見つからなければ書き込まない (`/oauth/callback` は、接続のログインの戻りでもあるため)。
+   * Consume /setup login state once. Flag expired logins but return them. Skip writes on misses
+   * because /oauth/callback also handles connection logins.
    */
   takeSetup(state: string): { login?: SetupLogin; expired?: boolean } {
     return this.ctx.storage.transactionSync(() => {
@@ -780,7 +816,7 @@ export class PairingStore extends DurableObject<Env> {
     });
   }
 
-  /** `/setup` で用意した、この Worker の Webhook の ID。 */
+  /** ID of the Worker's webhook registered by /setup. */
   webhookID(): string | undefined {
     return this.ctx.storage.kv.get<string>("webhook_id");
   }
@@ -789,7 +825,7 @@ export class PairingStore extends DurableObject<Env> {
     this.ctx.storage.kv.put("webhook_id", id);
   }
 
-  /** 保存した ID がこの ID なら外す (X が確かめられなかった)。ほかの ID は残す。 */
+  /** Clear the saved webhook ID only if it matches the one X could not verify. */
   forgetWebhookID(id: string): void {
     this.ctx.storage.transactionSync(() => {
       if (this.ctx.storage.kv.get<string>("webhook_id") === id)
@@ -798,10 +834,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * 本人を確かめた後、購読を作る前に、処理中の印を付ける。次のときは付けずに false を返す。
-   * - 片付けがそのアカウントの購読を消している (消されている購読を「ある」とみなして使わないように)。
-   * - 同じアカウントのほかの接続が処理中 (後の接続が先の接続の作った購読を使った後、先の接続が失敗して戻すと、
-   *   使われている購読まで消してしまう)。
+   * Mark processing after verifying identity, before creating subscriptions. Return false during
+   * cleanup or another connection for this account. This prevents reuse of subscriptions about to
+   * be deleted by cleanup or rolled back by a concurrent attempt.
    */
   startProcessing(state: string, until: number): boolean {
     return this.ctx.storage.transactionSync(() => {
@@ -825,8 +860,8 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * 戻し (作った購読の削除) を始める前に、処理中の印を延ばす。印が切れて同じアカウントのほかの接続が始まり、
-   * これから消す購読を「ある」とみなして使わないように。
+   * Extend the processing marker before rollback so a new connection cannot reuse subscriptions
+   * about to be deleted.
    */
   extendProcessing(state: string, until: number): boolean {
     return this.ctx.storage.transactionSync(() => {
@@ -834,7 +869,7 @@ export class PairingStore extends DurableObject<Env> {
       const login = logins.find(
         (item) => item.state === state && item.processingUntil !== undefined,
       );
-      // 印が切れていたら延ばさない (同じアカウントのほかの接続が、もう始まっているかもしれない)。
+      // Never extend an expired marker. Another connection may already be in progress.
       if (!login || (login.processingUntil ?? 0) <= Date.now()) return false;
       if ((login.processingUntil ?? 0) < until) {
         login.processingUntil = until;
@@ -845,8 +880,8 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * この Worker の印。Worker が作った購読の tag に入れ、同じ X アプリを使うほかの Worker の購読と見分ける。
-   * 初めて使うときに作る。
+   * Generate this Worker's identifier on first use. Include it in subscription tags to distinguish
+   * other Workers sharing the same X app.
    */
   workerID(): string {
     return this.ctx.storage.transactionSync(() => {
@@ -860,7 +895,7 @@ export class PairingStore extends DurableObject<Env> {
     });
   }
 
-  /** X から戻った処理を終える (コードを出した、または失敗した)。処理中の印を消し、片付けで購読を消せるようにする。 */
+  /** Finish the callback after code issuance or failure. Clear the marker to allow cleanup. */
   finishLogin(state: string): void {
     this.ctx.storage.transactionSync(() => {
       const logins = this.logins();
@@ -869,7 +904,10 @@ export class PairingStore extends DurableObject<Env> {
     });
   }
 
-  /** Worker が作った購読の ID を、作ったらすぐ覚える。持ち主が手で作った購読は覚えず、消さない。 */
+  /**
+   * Record IDs immediately for Worker-created subscriptions. Never track or delete the owner's
+   * manual subscriptions.
+   */
   recordSubscriptions(recipient: string, ids: string[]): void {
     if (ids.length === 0) return;
     this.ctx.storage.transactionSync(() => {
@@ -880,9 +918,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * 片付けの間 (`beginRelease` の後) に、一覧で見つけた Worker の tag の購読を記録に取り込む。
-   * 印を付けてから `unsureSettle` たって読み始めた一覧なら、確かめの印を外す (片付けの間は接続の処理が動いていないので、
-   * その一覧には作りかけの購読が出ている)。印が残ったら、外せるようになる時刻を返す。
+   * During cleanup after beginRelease, import subscriptions tagged by this Worker. No connection is
+   * in progress, so a list fetched at least unsureSettle after the marker should contain any
+   * creations. Otherwise return the time when the marker can be cleared.
    */
   adoptSubscriptions(recipient: string, ids: string[], listedAt: number): number | undefined {
     return this.ctx.storage.transactionSync(() => {
@@ -901,14 +939,14 @@ export class PairingStore extends DurableObject<Env> {
     });
   }
 
-  /** 購読を作り始める。作ったかどうか分からない購読が残りうるので、片付けで一覧を探して記録に取り込むまで印を残す。 */
+  /** Mark creation attempts for later reconciliation in case the result is uncertain. */
   markUnsure(recipient: string): void {
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.kv.put("unsure", { ...this.unsure(), [recipient]: Date.now() });
     });
   }
 
-  /** 消せた購読だけを記録から外す。 */
+  /** Forget only subscriptions confirmed deleted. */
   forgetSubscriptions(recipient: string, ids: string[]): void {
     if (ids.length === 0) return;
     this.ctx.storage.transactionSync(() => {
@@ -921,8 +959,9 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * そのアカウントの購読の片付けを始める。使われていなければ、消している印を付けて、記録した ID と確かめの印の有無を返す。
-   * 印を付けている間は、接続の処理を始めない (`startProcessing`)。使われているか、ほかの片付けの途中なら undefined。
+   * If the account is unused, mark it for cleanup and return tracked IDs and the reconciliation
+   * flag. Block startProcessing during cleanup. Return undefined if already in use or being cleaned
+   * up.
    */
   beginRelease(recipient: string, until: number): { ids: string[]; unsure: boolean } | undefined {
     return this.ctx.storage.transactionSync(() => {
@@ -939,10 +978,11 @@ export class PairingStore extends DurableObject<Env> {
   }
 
   /**
-   * 片付けを終える。消せなかったもの (`failed`) があれば、定期の処理で次に試すまでの間を延ばす (5 分から倍にし、1 日まで)。
-   * X が消すのを断り続ける購読に、5 分ごとに要求を送り続けないため。確かめの印を外せる時刻を待つだけのときや、
-   * 時間が足りずに試せなかったときは (`retryAt`)、失敗とは数えず、その時刻にやり直す。消せなかったものもあるときは、
-   * 早い方にやり直す (印を外せない間は、また `retryAt` が返るだけ)。
+   * Back off repeated deletion failures from five minutes up to one day, doubling the interval each
+   * time. This avoids retrying requests rejected by X every five minutes.
+   * Use retryAt without counting a failure if waiting to clear the reconciliation marker or if time
+   * ran out. If deletions also failed, retry at the earlier time. A pending marker simply yields
+   * another retryAt.
    */
   endRelease(recipient: string, outcome: { failed: boolean; retryAt?: number | undefined }): void {
     this.ctx.storage.transactionSync(() => {
@@ -969,7 +1009,10 @@ export class PairingStore extends DurableObject<Env> {
     });
   }
 
-  /** 定期の処理で片付けるアカウント。購読の記録か確かめの印があり、使われておらず、次に試す時刻が来たもの。 */
+  /**
+   * Select unused accounts due for scheduled cleanup with tracked subscriptions or pending
+   * reconciliation.
+   */
   cleanupCandidates(): string[] {
     const now = Date.now();
     const backoff = this.backoff();
@@ -1057,7 +1100,7 @@ export async function deliveryTargets(env: Env): Promise<XRelayTarget[]> {
   if (!paired?.length) return manual;
   const endpoint = relayEndpoint(env.RELAY_URL);
   const accounts = new Set(manual.map((item) => item.recipient));
-  // 手動の鍵は重なりを除く前の値で数える。重なった鍵は、手動とペアリングのどちらのルートでも使わない。
+  // Count manual keys before deduplication. Reject duplicate keys on both manual and paired routes.
   const keyCounts = new Map<string, number>();
   for (const key of [...manualDmPreviewKeys(env), ...paired.map((item) => item.dmPreviewKey)])
     if (key !== undefined) keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);

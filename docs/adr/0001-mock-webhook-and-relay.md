@@ -1,70 +1,70 @@
-# ADR-0001: 模擬の Webhook と、中継の API へ送る流れ
+# ADR-0001 — Mock webhook and delivery to the relay API
 
 Status: Accepted / 2026-11-04
 
-## 背景
+## Context
 
-設計書 v1.1 (notification-docs) の §6 は、利用者が自分の Cloudflare に置く Worker を求めている。X の連携 (X-001) は、X の規約の判断 (LEGAL-001) が通るまで作らない。それまでは、模擬のイベントを受けて正規化し、運営の中継の API (notification-service の `POST /v1/notifications`、notification-service の ADR-0009) へ送る。
+Section 6 of the v1.1 design in notification-docs calls for a Worker users deploy in their own Cloudflare accounts. X integration (X-001) must wait for the decision on X's terms (LEGAL-001). Until then, accept mock events, normalize them, and forward them to the operator's relay API (`POST /v1/notifications` in notification-service, ADR-0009).
 
-## 決定
+## Decision
 
-### 入口
+### Endpoints
 
-- `GET /health`: `{"status":"ok"}` だけを返す。版、設定、秘密の有無を返さない。
-- `POST /webhooks/mock`: 模擬のイベントを受ける。`ENABLE_MOCK_EVENTS` が `"true"` のときだけ受け、ほかは、どのメソッドでも 404 (入口があることも見せない)。
-- 版ごとの URL (`preview_urls`) は作らない。模擬の入口を有効にした版が、版の URL で開いたまま残らないように。
-- `POST /webhooks/x`: `ENABLE_X_ACTIVITY` が `"true"` でなければ 404 (既定は `"false"`)。X-001の受信とQueue処理はADR-0002で追加した。
-- Hono は使わない。入口が少なく、設計書 §6 のとおり、小さな処理で足りるため。
+- `GET /health` returns only `{"status":"ok"}`. Never expose the version, configuration, or presence of secrets.
+- `POST /webhooks/mock` accepts mock events only if `ENABLE_MOCK_EVENTS` is `"true"`. Otherwise, return 404 for every method to hide the endpoint's existence.
+- Disable per-version URLs (`preview_urls`) so a version with the mock endpoint enabled does not remain accessible through its own URL.
+- `POST /webhooks/x` returns 404 unless `ENABLE_X_ACTIVITY` is `"true"` (default `"false"`). ADR-0002 added ingestion and queue handling for X-001.
+- Skip Hono. With so few endpoints, small handlers suffice as specified in section 6.
 
-### 模擬の Webhook の署名
+### Mock webhook signature
 
-- X の Webhook の確かめと同じく、生の本文を解析する前に、署名と時刻を確かめる。
-- 署名は `X-Mock-Signature: sha256=<16 進数>`。HMAC-SHA256 で、鍵は秘密 `MOCK_WEBHOOK_SECRET` (32 文字以上)、対象は `<X-Mock-Timestamp の値>.<生の本文>`。
-- `X-Mock-Timestamp` は UNIX 秒。受け取った時刻から 5 分より離れていれば拒む (古い署名の使い回しを防ぐ)。5 分のうちに同じ要求が繰り返されたときは受け、同じイベントは中継の API が重複として除く。
-- 署名がない・合わないときは 401。鍵が短い・ないときは、設定の誤りとして 500。中継の API の設定 (`RELAY_URL`、`RELAY_TOKEN`) は、署名を確かめた後に確かめる (署名のない要求で、設定の誤りのログを出させない)。
-- 本文は 16 KiB まで (超えたら 413)。
+- As with X webhooks, verify the signature and timestamp before parsing the raw body.
+- Use `X-Mock-Signature: sha256=<hex>`. Compute HMAC-SHA256 over `<X-Mock-Timestamp value>.<raw body>` with `MOCK_WEBHOOK_SECRET` (at least 32 characters).
+- `X-Mock-Timestamp` is in Unix seconds. To prevent replay of old signatures, reject requests more than five minutes from receipt time in either direction. Accept repeated requests within five minutes. The relay API deduplicates events.
+- Return 401 for a missing or incorrect signature and 500 for a missing or short key (configuration error). Check `RELAY_URL` and `RELAY_TOKEN` only after signature verification so unsigned requests cannot trigger configuration error logs.
+- Limit bodies to 16 KiB. Return 413 for larger bodies.
 
-### 模擬のイベントの形と正規化
+### Mock event format and normalization
 
-- 形: `{"events":[{"id":"…","kind":"mention","post_id":"…","created_at":"2026-11-04T09:00:00+09:00"}]}`。このリポジトリで決めた、試すための形。X のイベントの形は X-001 で決める。
-  - `id`: `[A-Za-z0-9._:-]` の 1〜100 文字。`kind`: 中継の API の許可リスト (`mention`、`reply`、`quote`、`retweet`、`like`、`follow`)。`post_id`: 数字だけで 19 桁まで。`created_at`: 時差の付いた RFC 3339。
-  - 1 回に 20 件まで。ほかのキーがあれば 422。
-- 中継の API のイベントにする。
-  - `event_id` は `mock:<id>` (X のイベントの ID とぶつからないように)。
-  - `occurred_at` は、イベントが起きた時刻を UTC (末尾が Z) にそろえたもの。
-- 送らないもの (数えて返す):
-  - イベントの時刻から 1 日を過ぎたもの。中継の API は、受け付けの記録を 7 日残し、それより古いイベントを拒む。送り手は 1 日以内に送り終える。
-  - 5 分より先の時刻のもの。
-  - 種類と `post_id` が合わないもの (`follow` に `post_id` がある、ほかの種類に `post_id` がない)。
+- We defined `{"events":[{"id":"…","kind":"mention","post_id":"…","created_at":"2026-11-04T09:00:00+09:00"}]}` for testing in this repository. X-001 will define the X event format.
+  - `id` contains 1 to 100 characters matching `[A-Za-z0-9._:-]`. `kind` comes from the relay allowlist (`mention`, `reply`, `quote`, `retweet`, `like`, `follow`). `post_id` contains at most 19 decimal digits. `created_at` uses RFC 3339 with a time zone offset.
+  - Accept up to 20 events per request. Return 422 for extra keys.
+- Convert each event into the relay format.
+  - Set `event_id` to `mock:<id>` to avoid collisions with X event IDs.
+  - Set `occurred_at` to the event time in UTC with a trailing Z.
+- Count and return the following cases without forwarding them.
+  - Events older than one day. The relay API keeps acceptance records for seven days and rejects older events. The sender must finish delivery within one day.
+  - Events more than five minutes in the future.
+  - Events whose type conflicts with `post_id` (a `follow` with `post_id` or any other type missing `post_id`).
 
-### 中継の API へ送る
+### Delivery to the relay API
 
-- 送り先は、設定 `RELAY_URL` (https で、パス、クエリ、資格情報を含まないもの) の `/v1/notifications` だけ。要求ごとに外から変えさせない。資格情報は秘密 `RELAY_TOKEN` (`tsr_` で始まる形)。形が違えば 500 にし、ログには設定の名前だけを出す (値は出さない)。
-  - ホストは決めない (設計書 §6 の「validated operator API host」のうち、ホストの許可リストは置かない)。運営の API の URL がまだ決まっていない (デプロイがオーナーの承認待ち) ため。README で、アプリに出た URL を写すこと、ほかの URL を入れると資格情報がそこへ送られることを書く。URL が決まったら、例の設定の既定の値にするかを考える。
-- 中継の API のリダイレクトには従わない (`redirect: "manual"`)。設定の誤りで、イベントをほかの先へ送らない。リダイレクト、404、405 (中継の API でない先の答え) が返ったら、送るのをやめて error のログに出す。
-- 1 回の送信は 70 秒まで。中継の API が端末へ送る時間の上限 (60 秒) より長くする (先に切ると、やり直しが 409 になる)。
-- イベントは 1 つずつ送る。中継の API の答えで、次のようにする (notification-service の ADR-0009 の約束)。
-  - 202: 受け付けた (`accepted`) か、もう受け付けていた (`duplicate`)。
-  - 409、429、すべての 5xx、202 以外の 2xx、つながらない: 5 秒までの `Retry-After` なら待って送り直す (1 つのイベントで 3 回まで)。長い `Retry-After` や、3 回でも送れないときは、そこで送るのをやめ、Webhook を送ってきた側へ 503 と、中継の API が求めた `Retry-After` を縮めずに返す (縮めると、中継の API の約束より早くやり直させる)。送れたイベントは、中継の API が重複として除く。
-  - 401、403: 資格情報が使えない。残りのイベントも送らずにやめ、error のログに出す (利用者が `RELAY_TOKEN` を入れ替える。それまでのイベントは届かない)。
-  - リダイレクト、404、405: 中継の API でない先の答え (`RELAY_URL` の誤り)。残りのイベントも送らずにやめ、error のログに出す。
-  - ほかの 4xx (413、415、422 など): そのイベントだけ送り直さず、次のイベントを送る。
-  - 送るのをやめたときは、残りのイベントを「送っていない」と数える。残りを送っても、同じ答えになるか、中継の API の回数の制限と D1 の枠 (全アカウントで共有) を使うだけなので。
-  - 1 回の要求で外へ送るのは、送り直しを含めて 45 回まで (Workers の無料のプランの上限 50 回の内側)。尽きたら、残りを送らずに 503 を返す。
-  - 中継の API が求めた `Retry-After` は、1 日までにして返す (イベントの時刻から 1 日を過ぎたものは送らないので)。
-- 中継の API のエラーの本文は読まずに捨てる。ログには、答えの数だけを出す (資格情報、鍵、イベントの中身は出さない)。
+- Send only to `/v1/notifications` at the configured `RELAY_URL`, an HTTPS origin without a path, query, or credentials. Requests cannot override it. Use the secret `RELAY_TOKEN`, which must have the `tsr_` prefix. On malformed configuration, return 500 and log only the setting's name, never its value.
+  - Do not pin the host yet. The “validated operator API host” requirement in section 6 does not currently include a host allowlist. The operator's API URL remains undecided pending owner approval for deployment. Tell users in the README to copy the URL shown in the app and warn that a different URL receives the credential. Once the URL is known, consider making it the example configuration's default.
+- Disable redirect following (`redirect: "manual"`) to prevent misconfiguration from sending events elsewhere. Redirects, 404, or 405 indicate a destination other than the relay. Stop sending and log an error.
+- Allow 70 seconds per attempt. This exceeds the relay's 60-second device delivery timeout. Timing out first could produce a 409 on retry.
+- Send one event at a time and apply the response rules from notification-service ADR-0009.
+  - 202 means newly accepted (`accepted`) or previously accepted (`duplicate`).
+  - For 409, 429, any 5xx, any 2xx other than 202, or connection failure, wait and retry for a `Retry-After` of up to five seconds, with at most three attempts per event. For a longer delay or after three failed attempts, stop and return 503 to the webhook sender with the relay's requested `Retry-After`. Shortening it would prompt premature retries. The relay deduplicates events already delivered.
+  - 401 and 403 indicate unusable credentials. Skip remaining events, stop, and log an error. The user must rotate `RELAY_TOKEN`. Events in the interim will not arrive.
+  - A redirect, 404, or 405 indicates an incorrect `RELAY_URL`. Skip remaining events, stop, and log an error.
+  - For other 4xx responses (e.g. 413, 415, or 422), skip retries for that event and proceed to the next.
+  - Count remaining events as unsent when stopping. Further attempts would receive the same response or consume the relay's rate limit and the D1 quota shared by all accounts.
+  - Allow up to 45 outbound calls per request including retries, below the Workers Free plan's limit of 50. At the limit, skip remaining events and return 503.
+  - Cap the returned `Retry-After` at one day because the Worker skips events older than one day.
+- Discard relay API error bodies without reading them. Log only response counts. Keep credentials, keys, and event contents out of logs.
 
-### X-001 に送ること
+### Deferred to X-001
 
-- 中継の API は、`event_id` を推しにくくするのを、送り手の作り方に任せている (notification-service の ADR-0009)。今の模擬のイベントは、スクリプトが UUID を付けるので推せないが、受ける形はどんな `id` も通す。X のイベントでは、Worker だけが持つ秘密で、X の ID の HMAC を取って `event_id` にする (中継の資格情報が漏れても、使われそうな `event_id` を先に送って、通知を重複として止めさせないため)。
+The relay relies on senders to make `event_id` unpredictable (notification-service ADR-0009). Mock scripts supply unpredictable UUIDs, though the input format permits any valid `id`. For X events, derive `event_id` from an HMAC of the X ID using a secret held only by the Worker. This prevents someone with a leaked relay credential from preemptively submitting a likely `event_id` to suppress a legitimate notification as a duplicate.
 
-## 採らなかった案
+## Alternatives considered
 
-- **Hono で作る**: 入口が 3 つで、ミドルウェアも要らない。依存を増やさない。
-- **署名なしで模擬の入口を開ける**: 誰でも、利用者の端末へ通知を送らせられる。
-- **Queues でやり直す**: 料金と無料の枠の確かめが要る。今は、短い待ちだけを Worker の中で行い、長いものは Webhook を送ってきた側のやり直しに任せる。X-001では10秒の応答要件のためQueueを採用した（ADR-0002）。この判断は模擬の入口には適用しない。
+- **Hono** would add a dependency for just three endpoints with no middleware requirements.
+- **Unsigned mock endpoint** would let anyone trigger notifications on the user's device.
+- **Queue-based retries** require checking costs and free quotas. For now, the Worker handles short delays internally and leaves longer retries to the webhook sender. X-001 later adopted a queue for the 10-second response requirement (ADR-0002). That decision applies only to the X endpoint.
 
-## 影響
+## Consequences
 
-- X の連携 (X-001) は、`POST /webhooks/x` に、X の署名と CRC の確かめ、X のイベントの正規化を足す。中継の API へ送る部分は、この流れを使う。
-- アプリ (tweetbox の IOS-001) の設定の画面は、中継の資格情報を 1 回だけ見せ、利用者がこの README の手順で Worker に置く。
+- X-001 will add X signature verification, CRC checks, and X event normalization to `POST /webhooks/x`. Delivery to the relay API will reuse this flow.
+- Under IOS-001 in tweetbox, the app's settings screen displays the relay credential once. Users then configure their Worker according to this repository's README.

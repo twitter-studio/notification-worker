@@ -15,9 +15,9 @@ export default {
     });
   },
   async scheduled(_controller, env) {
-    // 片付けは、キューの記録の失敗に巻き込まれずに走らせる。
+    // Run cleanup even if recording queue metrics fails.
     await recordQueueState(env.X_EVENTS).catch(() => undefined);
-    // ルートのないまま残った、Worker が作った購読を片付ける (X の課金を止める)。
+    // Clean up Worker-created subscriptions without routes to stop X charges.
     const store = pairingStore(env);
     if (store) {
       await store.refreshAuthorizations().catch(() => {
