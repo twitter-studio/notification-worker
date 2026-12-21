@@ -65,6 +65,8 @@ node scripts/pair-device.mjs list https://<worker-domain>
 node scripts/pair-device.mjs revoke https://<worker-domain> <destination-id>
 ```
 
+Use the CLI from the same revision as the deployed Worker. Each row shows the X user ID, destination ID, selected notification types, DM preview status, sign-in method and connection time. A dash means no selected types, disabled previews or an unrecorded sign-in method or time. If a response omits a field or contains invalid data, `list` exits with an error and prints no rows. Check the deployed revision before trying again.
+
 ## Upgrade from manual destinations
 
 X delivery now uses only connections stored by the Worker. New connections require X sign-in from Tweetbox. Existing app connections continue to work. Restart any unfinished sign-in that reports an expired session.
