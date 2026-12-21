@@ -30,9 +30,10 @@
 
 ### Deploy to Cloudflare のボタンで配置する
 
-**このひな形は Tweetbox 専用です。旧版の Tweetbot からは接続できません。** Tweetbox と中継の準備が整うまで、新規配置も既存の Worker の更新もお待ちください。
+**このひな形は Tweetbox 専用です。旧版の Tweetbot からは接続できません。**
 
-既存の Worker は、旧版の全端末・全アカウントで[接続を解除](ops/production-setup.md#接続を解除停止する)し、旧 Worker が作った購読の削除と Queue が空になったことを確認してから更新してください。更新後は購読のタグが変わるため、旧 Worker の購読をタグで識別できなくなります。
+- **初めて配置する場合**は、Tweetbox で[端末の通知を登録](ops/production-setup.md#1-アプリの通知を登録する)してから、下のボタンと手順で Worker を配置してください。
+- **Tweetbot 用の Worker を更新する場合**は、先に[旧版の接続と購読を確認](ops/production-setup.md#tweetbot-用の-worker-を更新する前に)してください。全端末・全アカウントの接続解除、旧 Worker が作った X の購読の削除、Queue が空になったことを確認するまで更新しないでください。
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/twitter-studio/notification-worker)
 
@@ -55,7 +56,7 @@
    - 「Enable Preview builds」は切ります (この設定は版ごとの URL を作らないので、プレビューのビルドは要りません)。
 4. 配置が終わったら、X の開発者アプリの Callback URL に `https://<Worker のドメイン>/oauth/callback` を足します。
 5. ブラウザで `https://<Worker のドメイン>/setup` を開き、X でログインして Webhook を用意します ([手順](ops/production-setup.md#setup-で-webhook-を用意する))。
-6. Tweetbox の設定から、Worker の URL を入れて接続します。
+6. Tweetbox から[各端末・アカウントを接続](ops/production-setup.md#3-各端末アカウントを接続する)し、テスト通知が届くことを確認します。
 
 ボタンでは、`/setup` を使うために、最初から `ENABLE_X_ACTIVITY` を `true` にします (下の「XAAの有効化前に確認すること」の、準備を終えてから有効にする手順の例外です)。X の購読は、`/setup` で Webhook を用意し、Tweetbox から接続するまで作りません。
 
