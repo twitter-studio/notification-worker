@@ -266,9 +266,8 @@ export async function ensureSubscriptions(options: {
     }
     return true;
   } catch {
-    // Roll back using the user's token that created the subscriptions. App-only deletion remains
-    // unverified. Ignore the creation deadline during rollback and extend the processing marker
-    // while deleting. Duplicate deletes by cleanup are harmless.
+    // Roll back with the same user token used for creation. Ignore the creation deadline and
+    // extend the processing marker while deleting. Duplicate deletes by cleanup are harmless.
     // Skip rollback if the marker has expired. Another connection could be using these
     // subscriptions already. Their IDs remain recorded for cleanup when unused.
     const extended = await options

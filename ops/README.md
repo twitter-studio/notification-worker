@@ -48,24 +48,18 @@ Read `enqueued` for incoming events stored and `delivery` for relay outcomes. Co
 
 A mention and a reply for the same account and post share one notification ID. After the relay accepts the first, it treats the other as a duplicate. Each type still counts toward receipt and processing totals, so both can appear for a single notification. Synthetic tests cover the reverse arrival order and redelivery of the same type. These minimal aggregates retain no post correlation data, so logs alone cannot prove that two events concern the same post.
 
-[QA-002 #11](https://github.com/twitter-studio/notification-worker/issues/11) tracks one unidentified notification in the original device test. These aggregates cannot be applied retroactively. Avoid attributing that notification to a duplicate, like, or other cause without evidence. Before another live X test, obtain separate approval covering API calls, event volume, cost, subscription expiry and removal, and the account owner's posts and taps.
-
-## Verification record
-
-During implementation, the alert SQL returned HTTP 200 and value=1 (no new heartbeat) against the live SQL API scoped to the account and Worker. See the [live verification record](../docs/verification/2026-11-05-user-worker-monitoring.md) for approved deployment, cron startup, healthy evaluation, alert activation, and test transmission. Verify email receipt and alerting during real incidents separately. Successful monitoring on the operator's side says nothing about the user's Worker.
+Before a live X test, obtain separate approval covering API calls, event volume, cost, subscription expiry and removal, and the account owner's posts and taps. Check email receipt and alerting for your Worker separately from the operator's monitoring.
 
 ## Verify shutdown and recovery
 
 After testing, deploy the configuration with X and mock events disabled. Check the active version, management API settings, and public endpoints. Verify that `/health` returns 200, `/webhooks/x` and `/webhooks/mock` both return 404, and queue message and byte counts are zero. Confirm the cron schedule and alerts remain in place.
 
-During QA-002, rolling back to a disabled version left the management API settings enabled even though the public endpoint returned 404. The cause is unknown. We explicitly redeployed the disabled configuration and confirmed that the settings and live endpoint agreed before ending the test. A successful rollback alone is insufficient evidence of shutdown. See the [verification record](../docs/verification/2026-11-05-qa002.md).
+After a rollback, compare the active version, dashboard settings, and live endpoint responses. If they disagree, keep upstream sends paused, deploy the disabled configuration explicitly, and repeat the checks. Never replay old jobs during recovery.
 
-## Official references reviewed on 2026-11-04
+## Cloudflare references
 
 - [Queue metrics and approximation limits](https://developers.cloudflare.com/queues/observability/metrics/)
 - [Queue binding JavaScript API](https://developers.cloudflare.com/queues/configuration/javascript-apis/)
 - [Cloudflare Monitors SQL and sampling](https://developers.cloudflare.com/notifications/monitors/)
-
-Before switching from `x1_`, remove subscriptions, confirm their absence, disable the X endpoint, and verify zero messages and bytes in the queue. Do not reinterpret old jobs or replay past events. This change carries no history forward. See [ADR-0004](../docs/adr/0004-post-notification-dedup.md) and the [QA-002 live connection record](../docs/verification/2026-11-05-qa002.md).
 
 For deployment, see [Connect Tweetbox to your Worker](production-setup.md). For key rotation, shutdown, and deletion, see the [setup guide](setup.md).
