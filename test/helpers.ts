@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { handle } from "../src/app";
-import type { PairingStore } from "../src/pairing-store";
+import type { PairingStore, StoredRoute } from "../src/pairing-store";
 
 /** Use vitest.config.ts bindings unless replaced by `overrides`. */
 export function testEnv(overrides: Partial<Env> = {}): Env {
@@ -9,10 +9,18 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
 
 export type PairedRoute = ReturnType<PairingStore["targets"]>[number];
 
-export const pairedDevice = {
+export const pairedDevice: PairedRoute = {
   recipient: "1111111111111111111",
   routeID: crypto.randomUUID(),
   token: `tsr_${"D".repeat(43)}`,
+  eventTypes: ["mention", "reply"],
+};
+
+export const storedDevice: StoredRoute = {
+  ...pairedDevice,
+  managementHash: "a".repeat(64),
+  viaLogin: true,
+  connectedAt: 1_700_000_000_000,
 };
 
 export function pairedEnv(routes: PairedRoute[], overrides: Partial<Env> = {}): Env {

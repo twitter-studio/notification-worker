@@ -754,22 +754,6 @@ describe("connecting with an X login", () => {
     expect(Date.parse(byLogin?.connected_at ?? "")).toBeGreaterThan(
       Date.parse(before?.connected_at ?? ""),
     );
-
-    // Routes predating these records report both fields as unknown (null).
-    const stub = env.PAIRING_ROUTES?.getByName("routes");
-    if (!stub) throw new Error("Missing store");
-    await runInDurableObject(stub, (_instance, state) => {
-      const pairing = state.storage.kv.get<{ routes: Record<string, unknown>[] }>("pairing");
-      if (!pairing) throw new Error("Missing pairing");
-      for (const route of pairing.routes) {
-        delete route.connectedAt;
-        delete route.viaLogin;
-      }
-      state.storage.kv.put("pairing", pairing);
-    });
-    expect(await store(env).list()).toEqual([
-      expect.objectContaining({ x_login: null, connected_at: null }),
-    ]);
   });
 
   test("returns a refused start to the app only when the request names exactly one app state", async () => {

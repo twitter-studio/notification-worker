@@ -1,18 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
-import { ConfigError, defaultNotificationTypes, relayEndpoint, type XRelayTarget } from "./config";
+import { ConfigError, NotificationTypes, relayEndpoint, type XRelayTarget } from "./config";
 import type { DMPreviewSession } from "./dm-preview-setup";
 import type { X_NOTIFICATION_TYPES } from "./normalize";
 import { type Authorization, refreshAuthorization } from "./x-oauth";
 import { scopesFor } from "./x-subscriptions";
 
 type NotificationType = (typeof X_NOTIFICATION_TYPES)[number];
-type PairingRoute = {
+type RouteRegistration = {
   recipient: string;
   routeID: string;
   token: string;
   managementHash: string;
-  eventTypes?: NotificationType[];
-  dmPreviewKey?: string;
 };
 /**
  * Route settings returned to the app. The device already holds its key, so omit it to avoid
@@ -29,9 +27,9 @@ export type RouteChanges = {
   token?: string;
 };
 
-function routeSettings(route: PairingRoute): RouteSettings {
+function routeSettings(route: StoredRoute): RouteSettings {
   return {
-    event_types: route.eventTypes ?? defaultNotificationTypes,
+    event_types: route.eventTypes,
     dm_preview: route.dmPreviewKey !== undefined,
   };
 }
@@ -43,20 +41,28 @@ function routeSettings(route: PairingRoute): RouteSettings {
 const settingsWindow = 10 * 60_000;
 const settingsWritesPerWindow = 30;
 
-export type StoredRoute = PairingRoute & {
+export type StoredRoute = RouteRegistration & {
+  eventTypes: NotificationType[];
+  connectedAt: number;
+  viaLogin: boolean;
+  dmPreviewKey?: string;
   /** Bind the connection login grant to the route paired with this code using its hash. */
   pairedCode?: string;
-  /**
-   * Record the most recent connection time and whether the code came from X login to help owners
-   * spot unfamiliar connections (#51).
-   */
-  connectedAt?: number;
-  viaLogin?: boolean;
   nextTestAt?: number;
   nextDMPreviewAt?: number;
   settingsWrites?: number;
   settingsWindowEndsAt?: number;
 };
+
+function hasRouteMetadata(route: StoredRoute): boolean {
+  return (
+    NotificationTypes.safeParse(route.eventTypes).success &&
+    typeof route.viaLogin === "boolean" &&
+    Number.isSafeInteger(route.connectedAt) &&
+    Number.isFinite(new Date(route.connectedAt).getTime())
+  );
+}
+
 /** Pending X login. Keep the PKCE verifier inside the Worker. */
 export type Login = {
   oauthScopes: string[];
@@ -165,11 +171,11 @@ export function applyRouteChanges(
   if (JSON.stringify(next) === JSON.stringify(route)) return { kind: "unchanged" };
   // Exempt changes that only remove a key or disable types. Users must be able to restrict delivery
   // even at the limit.
-  const current = new Set(route.eventTypes ?? defaultNotificationTypes);
+  const current = new Set(route.eventTypes);
   const narrowing =
     next.token === route.token &&
     (next.dmPreviewKey === undefined || next.dmPreviewKey === route.dmPreviewKey) &&
-    (next.eventTypes ?? defaultNotificationTypes).every((type) => current.has(type));
+    next.eventTypes.every((type) => current.has(type));
   if (!narrowing) {
     const windowEndsAt = route.settingsWindowEndsAt ?? 0;
     const windowOpen = windowEndsAt > now;
@@ -207,8 +213,8 @@ export class PairingStore extends DurableObject<Env> {
       ...new Set([
         ...(this.authorizations()[recipient]?.scopes ?? []),
         ...this.read()
-          .routes.filter((route) => route.recipient === recipient)
-          .flatMap((route) => scopesFor(route.eventTypes ?? defaultNotificationTypes)),
+          .routes.filter((route) => route.recipient === recipient && hasRouteMetadata(route))
+          .flatMap((route) => scopesFor(route.eventTypes)),
       ]),
     ];
   }
@@ -373,7 +379,7 @@ export class PairingStore extends DurableObject<Env> {
     const route = this.read().routes.find(
       (item) => item.routeID === routeID && item.managementHash === managementHash,
     );
-    return route ? { recipient: route.recipient } : undefined;
+    return route && hasRouteMetadata(route) ? { recipient: route.recipient } : undefined;
   }
 
   private dmPreviews(): DMPreviewSession[] {
@@ -558,21 +564,21 @@ export class PairingStore extends DurableObject<Env> {
   list(): ({
     x_user_id: string;
     route_id: string;
-    x_login: boolean | null;
-    connected_at: string | null;
+    x_login: boolean;
+    connected_at: string;
   } & RouteSettings)[] {
-    return this.read().routes.map((route) => ({
+    const { routes } = this.read();
+    if (!routes.every(hasRouteMetadata)) throw new Error("Invalid route metadata");
+    return routes.map((route) => ({
       x_user_id: route.recipient,
       route_id: route.routeID,
       ...routeSettings(route),
-      // Routes paired before login methods were tracked have a null method.
-      x_login: route.viaLogin ?? null,
-      connected_at:
-        route.connectedAt === undefined ? null : new Date(route.connectedAt).toISOString(),
+      x_login: route.viaLogin,
+      connected_at: new Date(route.connectedAt).toISOString(),
     }));
   }
 
-  registerRoute(codeHash: string, route: PairingRoute): "connected" | "invalid" | "conflict" {
+  registerRoute(codeHash: string, route: RouteRegistration): "connected" | "invalid" | "conflict" {
     return this.ctx.storage.transactionSync(() => {
       const state = this.read();
       const code = state.codes.find(
@@ -999,7 +1005,7 @@ export class PairingStore extends DurableObject<Env> {
         (item) => item.routeID === routeID && item.managementHash === managementHash,
       );
       const route = state.routes[index];
-      if (!route) return { kind: "missing" };
+      if (!route || !hasRouteMetadata(route)) return { kind: "missing" };
       const result = applyRouteChanges(
         route,
         state.routes.filter((item) => item !== route),
@@ -1022,13 +1028,13 @@ export class PairingStore extends DurableObject<Env> {
   reserveTest(
     routeID: string,
     managementHash: string,
-  ): { kind: "missing" | "limited" } | { kind: "ready"; route: PairingRoute } {
+  ): { kind: "missing" | "limited" } | { kind: "ready"; route: RouteRegistration } {
     return this.ctx.storage.transactionSync(() => {
       const state = this.read();
       const route = state.routes.find(
         (item) => item.routeID === routeID && item.managementHash === managementHash,
       );
-      if (!route) return { kind: "missing" };
+      if (!route || !hasRouteMetadata(route)) return { kind: "missing" };
       const now = Date.now();
       if ((route.nextTestAt ?? 0) > now) return { kind: "limited" };
       route.nextTestAt = now + 60_000;
@@ -1037,14 +1043,25 @@ export class PairingStore extends DurableObject<Env> {
     });
   }
 
-  targets(): Omit<PairingRoute, "managementHash">[] {
-    return this.read().routes.map(({ recipient, routeID, token, eventTypes, dmPreviewKey }) => ({
-      recipient,
-      routeID,
-      token,
-      ...(eventTypes === undefined ? {} : { eventTypes }),
-      ...(dmPreviewKey === undefined ? {} : { dmPreviewKey }),
-    }));
+  targets(): Pick<
+    StoredRoute,
+    "recipient" | "routeID" | "token" | "eventTypes" | "dmPreviewKey"
+  >[] {
+    const { routes } = this.read();
+    const keyCounts = new Map<string, number>();
+    for (const { dmPreviewKey: key } of routes)
+      if (key !== undefined) keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
+    return routes
+      .filter(hasRouteMetadata)
+      .map(({ recipient, routeID, token, eventTypes, dmPreviewKey }) => ({
+        recipient,
+        routeID,
+        token,
+        eventTypes,
+        ...(dmPreviewKey !== undefined && keyCounts.get(dmPreviewKey) === 1
+          ? { dmPreviewKey }
+          : {}),
+      }));
   }
 }
 
@@ -1060,9 +1077,6 @@ export async function deliveryTargets(env: Env): Promise<XRelayTarget[]> {
   const paired = await store.targets();
   const targets: XRelayTarget[] = [];
   const accounts = new Set<string>();
-  const keyCounts = new Map<string, number>();
-  for (const { dmPreviewKey: key } of paired)
-    if (key !== undefined) keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
   for (const { recipient, routeID, token, eventTypes, dmPreviewKey } of paired) {
     const sameRecipient = targets.filter((item) => item.recipient === recipient);
     if (
@@ -1077,9 +1091,8 @@ export async function deliveryTargets(env: Env): Promise<XRelayTarget[]> {
       recipient,
       routeID,
       config: { endpoint, token },
-      eventTypes: eventTypes ?? defaultNotificationTypes,
-      dmPreviewKey:
-        dmPreviewKey !== undefined && keyCounts.get(dmPreviewKey) === 1 ? dmPreviewKey : undefined,
+      eventTypes,
+      dmPreviewKey,
     });
   }
   return targets;

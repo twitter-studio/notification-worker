@@ -6,7 +6,7 @@ import { fakeRelay, type PairedRoute, pairedDevice, pairedEnv, testEnv } from ".
 const { recipient } = pairedDevice;
 const secret = "test-x-oauth2-client-secret-0123456789abcdef";
 const canary = "private-content-canary-do-not-log";
-const env = (eventTypes: NonNullable<PairedRoute["eventTypes"]> = ["mention", "reply"]) =>
+const env = (eventTypes: PairedRoute["eventTypes"] = pairedDevice.eventTypes) =>
   pairedEnv([{ ...pairedDevice, eventTypes }]);
 function event(type = "post.mention.create", now = Date.now()) {
   return {
@@ -1385,13 +1385,13 @@ describe("multi-device delivery by X account", () => {
   const other = "4444444444444444444";
   const phone = pairedDevice;
   const tablet = {
-    recipient,
+    ...phone,
     token: `tsr_${"B".repeat(43)}`,
     routeID: crypto.randomUUID(),
   };
   const otherAccountOnPhone = {
+    ...phone,
     recipient: other,
-    token: phone.token,
     routeID: crypto.randomUUID(),
   };
   const routes = [phone, tablet, otherAccountOnPhone];
