@@ -1,3 +1,31 @@
+const types = ["mention", "reply", "retweet", "quote", "like", "follow", "dm"];
+const routeID =
+  /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
+
+function validRoute(route) {
+  return (
+    typeof route?.x_user_id === "string" &&
+    /^[1-9][0-9]{0,18}$/.test(route.x_user_id) &&
+    typeof route.route_id === "string" &&
+    routeID.test(route.route_id) &&
+    Array.isArray(route.event_types) &&
+    route.event_types.length <= types.length &&
+    route.event_types.every((type) => types.includes(type)) &&
+    typeof route.dm_preview === "boolean" &&
+    (route.x_login === null || typeof route.x_login === "boolean") &&
+    (route.connected_at === null ||
+      (typeof route.connected_at === "string" &&
+        new Date(route.connected_at).toJSON() === route.connected_at))
+  );
+}
+
+function formatRoute(route) {
+  const eventTypes = route.event_types.join(",") || "-";
+  const preview = route.dm_preview ? "dm-preview" : "-";
+  const via = route.x_login === null ? "-" : route.x_login ? "x-login" : "code";
+  return `${route.x_user_id} ${route.route_id} ${eventTypes} ${preview} ${via} ${route.connected_at ?? "-"}\n`;
+}
+
 const [action, origin, value, ...extra] = process.argv.slice(2);
 const admin = process.env.PAIRING_ADMIN_TOKEN;
 try {
@@ -27,41 +55,12 @@ try {
     signal: AbortSignal.timeout(10_000),
   });
   if (list && response.status === 200) {
-    const { routes } = await response.json();
-    if (!Array.isArray(routes)) throw new Error();
-    const types = ["mention", "reply", "retweet", "quote", "like", "follow", "dm"];
-    for (const route of routes) {
-      if (!/^[1-9][0-9]{0,18}$/.test(route.x_user_id) || !/^[a-f0-9-]{36}$/.test(route.route_id))
-        throw new Error();
-      // Version 1 omits types and DM previews. Show ? so an admin can still identify the
-      // destination to revoke.
-      const listed =
-        Array.isArray(route.event_types) &&
-        route.event_types.every((type) => typeof type === "string" && types.includes(type));
-      const eventTypes = listed ? route.event_types.join(",") || "-" : "?";
-      const preview =
-        typeof route.dm_preview === "boolean" ? (route.dm_preview ? "dm-preview" : "-") : "?";
-      // Show whether the connection used X login and when it was created to help spot unfamiliar
-      // connections. Earlier routes have a null login method (-). Older Workers omit these fields
-      // (?).
-      const via =
-        route.x_login === null
-          ? "-"
-          : typeof route.x_login === "boolean"
-            ? route.x_login
-              ? "x-login"
-              : "code"
-            : "?";
-      const connected =
-        route.connected_at === null
-          ? "-"
-          : typeof route.connected_at === "string" &&
-              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(route.connected_at)
-            ? route.connected_at
-            : "?";
-      process.stdout.write(
-        `${route.x_user_id} ${route.route_id} ${eventTypes} ${preview} ${via} ${connected}\n`,
-      );
+    const result = await response.json().catch(() => null);
+    if (!Array.isArray(result?.routes) || !result.routes.every(validRoute)) {
+      process.stderr.write("Invalid connection list. Use the CLI matching the deployed Worker.\n");
+      process.exitCode = 1;
+    } else {
+      process.stdout.write(result.routes.map(formatRoute).join(""));
     }
   } else if (action === "revoke" && response.status === 204) {
     process.stdout.write("Connection removed.\n");

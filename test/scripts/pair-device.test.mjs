@@ -3,6 +3,15 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 const routeID = "12345678-1234-4234-8234-123456789abc";
+const route = {
+  x_user_id: "123",
+  route_id: routeID,
+  event_types: ["mention", "reply"],
+  dm_preview: false,
+  x_login: true,
+  connected_at: "2026-12-21T00:03:00.000Z",
+};
+
 function run(args, handler) {
   return spawnSync(
     process.execPath,
@@ -29,16 +38,64 @@ test("rejects requests to issue connection codes without making network calls", 
   assert.match(result.stderr, /list HTTPS_WORKER_ORIGIN or revoke/);
 });
 
-test("allows admins to list paired destinations", () => {
-  const result = run(
+function list(routes) {
+  return run(
     ["list", "https://worker.example"],
     `async (url, init) => {
     if (url.pathname !== "/v1/pairing/routes" || init.body !== "{}" || init.redirect !== "error") process.exit(2);
-    return Response.json({routes:[{x_user_id:"123",route_id:${JSON.stringify(routeID)},event_types:["mention","reply"],dm_preview:false,x_login:true,connected_at:null}]});
+    return Response.json({routes:${JSON.stringify(routes)}});
   }`,
   );
+}
+
+test("lists current records including empty selections and unknown connection history", () => {
+  const code = "12345678-1234-4234-8234-123456789abd";
+  const unknown = "12345678-1234-4234-8234-123456789abe";
+  const result = list([
+    route,
+    { ...route, route_id: code, event_types: ["dm"], dm_preview: true, x_login: false },
+    { ...route, route_id: unknown, event_types: [], x_login: null, connected_at: null },
+  ]);
   assert.equal(result.status, 0);
-  assert.equal(result.stdout, `123 ${routeID} mention,reply - x-login -\n`);
+  assert.equal(result.stderr, "");
+  assert.equal(
+    result.stdout,
+    `123 ${routeID} mention,reply - x-login ${route.connected_at}\n` +
+      `123 ${code} dm dm-preview code ${route.connected_at}\n` +
+      `123 ${unknown} - - - -\n`,
+  );
+});
+
+test("an empty list is a successful response", () => {
+  const result = list([]);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, "");
+});
+
+test("rejects incomplete and malformed route lists without printing any connection data", () => {
+  for (const invalid of [
+    { x_user_id: "124", route_id: routeID },
+    { ...route, event_types: undefined },
+    { ...route, dm_preview: undefined },
+    { ...route, x_login: undefined },
+    { ...route, connected_at: undefined },
+    { ...route, x_user_id: 123 },
+    { ...route, route_id: "-".repeat(36) },
+    { ...route, event_types: ["unknown"] },
+    { ...route, dm_preview: "true" },
+    { ...route, x_login: "false" },
+    { ...route, connected_at: "2026-02-30T00:00:00.000Z" },
+    null,
+  ]) {
+    const result = list([route, invalid]);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(
+      result.stderr,
+      "Invalid connection list. Use the CLI matching the deployed Worker.\n",
+    );
+  }
 });
 
 test("allows admins to revoke just the specified destination", () => {
