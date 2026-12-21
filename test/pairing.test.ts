@@ -9,7 +9,7 @@ import {
   type StoredRoute,
 } from "../src/pairing-store";
 import { handleXQueue, relayBinding } from "../src/x-queue";
-import { fakeRelay, pairedDevice, pairedEnv, testEnv } from "./helpers";
+import { fakeRelay, storedDevice, testEnv } from "./helpers";
 
 const admin = `tpa_${"A".repeat(43)}`;
 const manager = `tpm_${"B".repeat(43)}`;
@@ -236,6 +236,63 @@ test("a fresh Worker has no X destinations even with a mock relay token", async 
   expect(await deliveryTargets(env)).toEqual([]);
 });
 
+test.each(["eventTypes", "connectedAt", "viaLogin"] as const)(
+  "does not infer a missing %s or expose a partial connection list",
+  async (field) => {
+    const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
+    const store = pairingStore(env);
+    if (!store) throw new Error("Missing store");
+    onTestFinished(() => runInDurableObject(store, (_, state) => state.storage.deleteAll()));
+    const complete: StoredRoute = {
+      ...storedDevice,
+      viaLogin: false,
+      eventTypes: ["dm"],
+      dmPreviewKey: `${"K".repeat(42)}A`,
+    };
+    const invalidID = crypto.randomUUID();
+    const managerHash = await hash(otherManager);
+    const incomplete: Partial<StoredRoute> = {
+      ...complete,
+      recipient: otherUser,
+      routeID: invalidID,
+      managementHash: managerHash,
+    };
+    delete incomplete[field];
+    await runInDurableObject(store, (_, state) => {
+      state.storage.kv.put("pairing", { codes: [], routes: [complete, incomplete] });
+    });
+    const response = await handle(
+      new Request("https://worker.test/v1/pairing/routes", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${admin}` },
+        body: "{}",
+      }),
+      env,
+      fakeRelay().deps,
+    );
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain(complete.routeID);
+    expect(await deliveryTargets(env)).toMatchObject([
+      { routeID: complete.routeID, eventTypes: complete.eventTypes, dmPreviewKey: undefined },
+    ]);
+    expect(await store.authorizationScopes(user)).toContain("dm.read");
+    expect(await store.authorizationScopes(otherUser)).toEqual([]);
+    expect(await store.dmPreviewRoute(invalidID, managerHash)).toBeUndefined();
+    expect(await store.updateRoute(invalidID, managerHash, {})).toEqual({ kind: "missing" });
+    expect(await store.reserveTest(invalidID, managerHash)).toEqual({ kind: "missing" });
+    await store.recordSubscriptions(otherUser, ["123"]);
+    expect(await store.cleanupCandidates()).not.toContain(otherUser);
+    expect(await store.disconnect(invalidID)).toBe(otherUser);
+    expect(await store.list()).toMatchObject([
+      {
+        route_id: complete.routeID,
+        x_login: false,
+        connected_at: new Date(complete.connectedAt).toISOString(),
+      },
+    ]);
+  },
+);
+
 test("a paired route's owner can read and change its types, DM preview key, and relay credential", async () => {
   const relay = fakeRelay();
   const env = testEnv({ PAIRING_ADMIN_TOKEN: admin, ENABLE_X_ACTIVITY: "true" });
@@ -384,16 +441,23 @@ test("a paired route's owner can read and change its types, DM preview key, and 
 test("suppresses shared DM preview keys but keeps unique keys on paired routes", async () => {
   const shared = `${"K".repeat(42)}A`;
   const unique = `${"M".repeat(42)}A`;
-  const env = pairedEnv([
-    { ...pairedDevice, dmPreviewKey: shared },
-    { ...pairedDevice, routeID: crypto.randomUUID(), recipient: otherUser, dmPreviewKey: shared },
+  const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
+  const store = pairingStore(env);
+  if (!store) throw new Error("Missing store");
+  onTestFinished(() => runInDurableObject(store, (_, state) => state.storage.deleteAll()));
+  const routes: StoredRoute[] = [
+    { ...storedDevice, dmPreviewKey: shared },
+    { ...storedDevice, routeID: crypto.randomUUID(), recipient: otherUser, dmPreviewKey: shared },
     {
-      ...pairedDevice,
+      ...storedDevice,
       routeID: crypto.randomUUID(),
       token: `tsr_${"F".repeat(43)}`,
       dmPreviewKey: unique,
     },
-  ]);
+  ];
+  await runInDurableObject(store, (_, state) => {
+    state.storage.kv.put("pairing", { codes: [], routes });
+  });
   const targets = await deliveryTargets(env);
   expect(targets.map((target) => target.dmPreviewKey)).toEqual([undefined, undefined, unique]);
 });
@@ -443,12 +507,7 @@ test("settings writes are limited per route, but reads, unchanged writes, and na
 });
 
 describe("applyRouteChanges", () => {
-  const route: StoredRoute = {
-    recipient: user,
-    routeID: "00000000-0000-4000-a000-000000000001",
-    token: relayToken,
-    managementHash: "a".repeat(64),
-  };
+  const route = storedDevice;
   test("refuses DM preview keys in use by another paired device", () => {
     const dmPreviewKey = `${"K".repeat(42)}A`;
     const other = { ...route, routeID: crypto.randomUUID(), recipient: otherUser, dmPreviewKey };

@@ -12,18 +12,17 @@ function validRoute(route) {
     route.event_types.length <= types.length &&
     route.event_types.every((type) => types.includes(type)) &&
     typeof route.dm_preview === "boolean" &&
-    (route.x_login === null || typeof route.x_login === "boolean") &&
-    (route.connected_at === null ||
-      (typeof route.connected_at === "string" &&
-        new Date(route.connected_at).toJSON() === route.connected_at))
+    typeof route.x_login === "boolean" &&
+    typeof route.connected_at === "string" &&
+    new Date(route.connected_at).toJSON() === route.connected_at
   );
 }
 
 function formatRoute(route) {
   const eventTypes = route.event_types.join(",") || "-";
   const preview = route.dm_preview ? "dm-preview" : "-";
-  const via = route.x_login === null ? "-" : route.x_login ? "x-login" : "code";
-  return `${route.x_user_id} ${route.route_id} ${eventTypes} ${preview} ${via} ${route.connected_at ?? "-"}\n`;
+  const via = route.x_login ? "x-login" : "code";
+  return `${route.x_user_id} ${route.route_id} ${eventTypes} ${preview} ${via} ${route.connected_at}\n`;
 }
 
 const [action, origin, value, ...extra] = process.argv.slice(2);

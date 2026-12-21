@@ -48,13 +48,13 @@ function list(routes) {
   );
 }
 
-test("lists current records including empty selections and unknown connection history", () => {
+test("lists connections with recorded sign-in methods and empty selections", () => {
   const code = "12345678-1234-4234-8234-123456789abd";
-  const unknown = "12345678-1234-4234-8234-123456789abe";
+  const muted = "12345678-1234-4234-8234-123456789abe";
   const result = list([
     route,
     { ...route, route_id: code, event_types: ["dm"], dm_preview: true, x_login: false },
-    { ...route, route_id: unknown, event_types: [], x_login: null, connected_at: null },
+    { ...route, route_id: muted, event_types: [] },
   ]);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
@@ -62,7 +62,7 @@ test("lists current records including empty selections and unknown connection hi
     result.stdout,
     `123 ${routeID} mention,reply - x-login ${route.connected_at}\n` +
       `123 ${code} dm dm-preview code ${route.connected_at}\n` +
-      `123 ${unknown} - - - -\n`,
+      `123 ${muted} - - x-login ${route.connected_at}\n`,
   );
 });
 
@@ -80,6 +80,8 @@ test("rejects incomplete and malformed route lists without printing any connecti
     { ...route, dm_preview: undefined },
     { ...route, x_login: undefined },
     { ...route, connected_at: undefined },
+    { ...route, x_login: null },
+    { ...route, connected_at: null },
     { ...route, x_user_id: 123 },
     { ...route, route_id: "-".repeat(36) },
     { ...route, event_types: ["unknown"] },

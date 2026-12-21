@@ -23,7 +23,6 @@ export const RelayRouteID = z.uuid().transform((value) => value.toLowerCase());
 export const NotificationTypes = z
   .array(z.enum(X_NOTIFICATION_TYPES))
   .max(X_NOTIFICATION_TYPES.length);
-export const defaultNotificationTypes = ["mention", "reply"] as const;
 export type XRelayTarget = {
   recipient: string;
   config: RelayConfig;

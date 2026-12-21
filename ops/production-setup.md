@@ -65,11 +65,13 @@ node scripts/pair-device.mjs list https://<worker-domain>
 node scripts/pair-device.mjs revoke https://<worker-domain> <destination-id>
 ```
 
-Use the CLI from the same revision as the deployed Worker. Each row shows the X user ID, destination ID, selected notification types, DM preview status, sign-in method and connection time. A dash means no selected types, disabled previews or an unrecorded sign-in method or time. If a response omits a field or contains invalid data, `list` exits with an error and prints no rows. Check the deployed revision before trying again.
+Use the CLI from the same revision as the deployed Worker. Each row shows the X user ID, destination ID, selected notification types, DM preview status, sign-in method and connection time. A dash means no selected types or disabled previews. The sign-in method and time are required. If a response omits a field or contains invalid data, `list` exits with an error and prints no rows. Check the deployed revision before trying again.
 
 ## Upgrade from manual destinations
 
-X delivery now uses only connections stored by the Worker. New connections require X sign-in from Tweetbox. Existing app connections continue to work. Restart any unfinished sign-in that reports an expired session.
+X delivery now uses only connections stored by the Worker. New connections require X sign-in from Tweetbox. Existing app connections require a stored event selection, sign-in method and connection time. An empty selection keeps notifications off. Restart any unfinished sign-in that reports an expired session.
+
+Before upgrading, check each app connection on the previous Worker. Older versions could show mentions and replies even when no selection was stored. If the sign-in method or time is missing, or you cannot confirm the selection, reconnect from Tweetbox with the intended types. The new Worker skips incomplete destinations and returns HTTP 503 for the entire admin list if any record is incomplete. You can still disconnect the affected device from Tweetbox or revoke it by its known destination ID.
 
 1. On the previous version, inventory manual destinations, notification types and X subscriptions privately. Confirm that the relay accepts follower usernames, names and images. The Worker treats a relay 422 as a permanent rejection.
 2. Pause new events at the source and leave the old queue consumer running. Check that the queue has no pending or delayed deliveries and no messages in flight. Jobs without a route ID cannot be delivered after the upgrade.
