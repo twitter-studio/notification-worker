@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { readBody } from "./body";
-import { NotificationTypes, RelayRouteID, RelayToken, relayEndpoint } from "./config";
+import { NotificationTypes, RelayToken, relayEndpoint } from "./config";
 import { hex as hash, sourceKey } from "./connect";
 import { connectConfig } from "./connect-config";
 import { DmPreviewKey } from "./dm-preview";
+import { RelayRouteID } from "./normalize";
 import { pairingStore } from "./pairing-store";
 import { type RelayDeps, sendToRelay } from "./relay";
 import { XUserID } from "./x-activity";

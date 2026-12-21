@@ -12,7 +12,6 @@ function validRoute(route) {
     route.event_types.length <= types.length &&
     route.event_types.every((type) => types.includes(type)) &&
     typeof route.dm_preview === "boolean" &&
-    typeof route.x_login === "boolean" &&
     typeof route.connected_at === "string" &&
     new Date(route.connected_at).toJSON() === route.connected_at
   );
@@ -21,8 +20,7 @@ function validRoute(route) {
 function formatRoute(route) {
   const eventTypes = route.event_types.join(",") || "-";
   const preview = route.dm_preview ? "dm-preview" : "-";
-  const via = route.x_login ? "x-login" : "code";
-  return `${route.x_user_id} ${route.route_id} ${eventTypes} ${preview} ${via} ${route.connected_at}\n`;
+  return `${route.x_user_id} ${route.route_id} ${eventTypes} ${preview} ${route.connected_at}\n`;
 }
 
 const [action, origin, value, ...extra] = process.argv.slice(2);

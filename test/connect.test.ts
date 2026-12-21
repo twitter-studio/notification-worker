@@ -427,10 +427,6 @@ describe("connecting with an X login", () => {
     expect(paired.status).toBe(204);
     const target = (await deliveryTargets(env)).find((item) => item.routeID === paired.route_id);
     expect(target?.eventTypes).toEqual(["mention", "reply", "like"]);
-    // The owner's list identifies the route as paired through X login.
-    expect((await store(env).list()).find((route) => route.route_id === paired.route_id)).toEqual(
-      expect.objectContaining({ x_login: true, connected_at: expect.any(String) }),
-    );
 
     // Disconnecting removes only subscriptions created by the Worker, preserving the owner's
     // subscriptions.
@@ -722,7 +718,7 @@ describe("connecting with an X login", () => {
     expect(x.calls).toHaveLength(0);
   });
 
-  test("lists how and when each route was last connected, also after connecting it again", async () => {
+  test("updates the listed connection time and selected types on reconnection", async () => {
     const user = "2323232323232323232";
     const manager = `tpm_${"V".repeat(43)}`;
     const env = connectEnv(user);
@@ -735,7 +731,6 @@ describe("connecting with an X login", () => {
     expect(paired.status).toBe(204);
     const [before] = await store(env).list();
     expect(before).toMatchObject({
-      x_login: true,
       connected_at: expect.any(String),
       event_types: ["reply"],
     });
@@ -748,10 +743,10 @@ describe("connecting with an X login", () => {
     expect(
       (await pairWithCode(env, x.deps, user, back.code ?? "", manager, paired.route_id)).status,
     ).toBe(204);
-    const [byLogin, ...others] = await store(env).list();
+    const [after, ...others] = await store(env).list();
     expect(others).toEqual([]);
-    expect(byLogin).toMatchObject({ x_login: true, event_types: ["mention"] });
-    expect(Date.parse(byLogin?.connected_at ?? "")).toBeGreaterThan(
+    expect(after).toMatchObject({ route_id: paired.route_id, event_types: ["mention"] });
+    expect(Date.parse(after?.connected_at ?? "")).toBeGreaterThan(
       Date.parse(before?.connected_at ?? ""),
     );
   });

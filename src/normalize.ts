@@ -7,11 +7,13 @@ import { z } from "zod";
 export const EVENT_TYPES = ["mention", "reply", "quote", "retweet", "like", "follow"] as const;
 export const X_NOTIFICATION_TYPES = [...EVENT_TYPES, "dm"] as const;
 
+export const RelayRouteID = z.uuid().transform((value) => value.toLowerCase());
+
 export type RelayEvent = {
   event_id: string;
   type: (typeof X_NOTIFICATION_TYPES)[number];
   post_id?: string | undefined;
-  route_id?: string | undefined;
+  route_id: string;
   follower_username?: string | undefined;
   follower_name?: string | undefined;
   follower_image?: string | undefined;
@@ -36,6 +38,7 @@ export const MAX_EVENTS_PER_WEBHOOK = 20;
 const MockEventSchema = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9._:-]{1,100}$/),
   kind: z.enum(EVENT_TYPES),
+  route_id: RelayRouteID,
   post_id: z
     .string()
     .regex(/^[1-9][0-9]{0,18}$/)
@@ -73,6 +76,7 @@ export function normalizeMockEvents(
       // Prefix mock IDs to avoid collisions with X event IDs.
       event_id: `mock:${event.id}`,
       type: event.kind,
+      route_id: event.route_id,
       ...(event.post_id === undefined ? {} : { post_id: event.post_id }),
       occurred_at: new Date(occurredAt).toISOString(),
     });

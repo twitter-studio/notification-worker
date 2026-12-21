@@ -44,7 +44,6 @@ const settingsWritesPerWindow = 30;
 export type StoredRoute = RouteRegistration & {
   eventTypes: NotificationType[];
   connectedAt: number;
-  viaLogin: boolean;
   dmPreviewKey?: string;
   /** Bind the connection login grant to the route paired with this code using its hash. */
   pairedCode?: string;
@@ -57,7 +56,6 @@ export type StoredRoute = RouteRegistration & {
 function hasRouteMetadata(route: StoredRoute): boolean {
   return (
     NotificationTypes.safeParse(route.eventTypes).success &&
-    typeof route.viaLogin === "boolean" &&
     Number.isSafeInteger(route.connectedAt) &&
     Number.isFinite(new Date(route.connectedAt).getTime())
   );
@@ -558,13 +556,11 @@ export class PairingStore extends DurableObject<Env> {
 
   /**
    * List selected types and DM preview status so admins can remove devices receiving DMs. Include
-   * the login method and connection time so owners can spot routes added through unsolicited login
-   * links.
+   * the connection time so owners can spot routes added through unsolicited login links.
    */
   list(): ({
     x_user_id: string;
     route_id: string;
-    x_login: boolean;
     connected_at: string;
   } & RouteSettings)[] {
     const { routes } = this.read();
@@ -573,7 +569,6 @@ export class PairingStore extends DurableObject<Env> {
       x_user_id: route.recipient,
       route_id: route.routeID,
       ...routeSettings(route),
-      x_login: route.viaLogin,
       connected_at: new Date(route.connectedAt).toISOString(),
     }));
   }
@@ -609,7 +604,6 @@ export class PairingStore extends DurableObject<Env> {
         // On reconnection via X login, match the selected types to the new subscriptions.
         existing.eventTypes = code.eventTypes;
         existing.connectedAt = Date.now();
-        existing.viaLogin = true;
         existing.pairedCode = codeHash;
       } else {
         if (code.usedBy !== undefined) return "invalid";
@@ -624,7 +618,6 @@ export class PairingStore extends DurableObject<Env> {
           ...route,
           eventTypes: code.eventTypes,
           connectedAt: Date.now(),
-          viaLogin: true,
           pairedCode: codeHash,
         });
       }

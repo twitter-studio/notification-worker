@@ -160,7 +160,6 @@ test("pairs only the selected account once, tests its relay, and removes just th
         route_id,
         event_types: ["mention", "reply"],
         dm_preview: false,
-        x_login: true,
         connected_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
       },
     ],
@@ -236,7 +235,7 @@ test("a fresh Worker has no X destinations even with a mock relay token", async 
   expect(await deliveryTargets(env)).toEqual([]);
 });
 
-test.each(["eventTypes", "connectedAt", "viaLogin"] as const)(
+test.each(["eventTypes", "connectedAt"] as const)(
   "does not infer a missing %s or expose a partial connection list",
   async (field) => {
     const env = testEnv({ PAIRING_ADMIN_TOKEN: admin });
@@ -245,7 +244,6 @@ test.each(["eventTypes", "connectedAt", "viaLogin"] as const)(
     onTestFinished(() => runInDurableObject(store, (_, state) => state.storage.deleteAll()));
     const complete: StoredRoute = {
       ...storedDevice,
-      viaLogin: false,
       eventTypes: ["dm"],
       dmPreviewKey: `${"K".repeat(42)}A`,
     };
@@ -286,7 +284,6 @@ test.each(["eventTypes", "connectedAt", "viaLogin"] as const)(
     expect(await store.list()).toMatchObject([
       {
         route_id: complete.routeID,
-        x_login: false,
         connected_at: new Date(complete.connectedAt).toISOString(),
       },
     ]);

@@ -19,7 +19,6 @@ export type RelayConfig = {
 
 const RELAY_TOKEN = /^tsr_[A-Za-z0-9_-]{43}$/;
 export const RelayToken = z.string().regex(RELAY_TOKEN);
-export const RelayRouteID = z.uuid().transform((value) => value.toLowerCase());
 export const NotificationTypes = z
   .array(z.enum(X_NOTIFICATION_TYPES))
   .max(X_NOTIFICATION_TYPES.length);

@@ -67,9 +67,13 @@ node scripts/pair-device.mjs list https://<worker-domain>
 node scripts/pair-device.mjs revoke https://<worker-domain> <destination-id>
 ```
 
-Use the CLI from the same revision as the deployed Worker. Each row shows the X user ID, destination ID, selected notification types, DM preview status, sign-in method and connection time. A dash means no selected types or disabled previews. The sign-in method and time are required. If a response omits a field or contains invalid data, `list` exits with an error and prints no rows. Check the deployed revision before trying again.
+Use the CLI from the same revision as the deployed Worker. Each row shows the X user ID, destination ID, selected notification types, DM preview status and connection time. A dash means no selected types or disabled previews. If a response omits a field or contains invalid data, `list` exits with an error and prints no rows. Check the deployed revision before trying again.
 
-If any connection lacks a valid notification type selection, sign-in method or connection time, the Worker skips delivery to that destination and returns HTTP 503 for the entire admin list. To restore delivery, reconnect the affected device from Tweetbox with the intended types, check DM preview settings and send a test notification. To remove the connection, disconnect it in Tweetbox or use `revoke` with its known destination ID.
+If any connection lacks a valid notification type selection or connection time, the Worker skips delivery to that destination and returns HTTP 503 for the entire admin list. To restore delivery, reconnect the affected device from Tweetbox with the intended types, check DM preview settings and send a test notification. To remove the connection, disconnect it in Tweetbox or use `revoke` with its known destination ID.
+
+### Rollback after pairing
+
+Existing connections remain usable. Once this Worker creates a new connection, do not roll back to a version that requires the stored `viaLogin` flag. That version skips delivery to the new destination and returns HTTP 503 for the entire admin list. Deploy a corrected version that reads connections without the flag, then verify the list with the matching CLI and test delivery. Preserve the connection store.
 
 ## Set up a webhook with `/setup`
 
@@ -86,7 +90,7 @@ A `/setup` sign-in expires after 10 minutes. The Worker keeps up to 16 pending s
 
 ## How pairing works
 
-Tweetbox starts sign-in when `GET /v1/pairing` returns a `version` of 4 or higher and `tweetbox_login` is `true`. The admin connection list uses `x_login` to indicate whether a connection used X sign-in.
+Tweetbox starts sign-in when `GET /v1/pairing` returns a `version` of 4 or higher and `tweetbox_login` is `true`.
 
 When you enter the URL, select notification types, and connect in Tweetbox, the Worker handles the following steps.
 

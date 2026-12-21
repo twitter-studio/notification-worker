@@ -19,7 +19,6 @@ export const pairedDevice: PairedRoute = {
 export const storedDevice: StoredRoute = {
   ...pairedDevice,
   managementHash: "a".repeat(64),
-  viaLogin: true,
   connectedAt: 1_700_000_000_000,
 };
 
@@ -103,6 +102,7 @@ export function mockEvent(overrides: Record<string, unknown> = {}) {
   return {
     id: `event-${crypto.randomUUID()}`,
     kind: "mention",
+    route_id: crypto.randomUUID(),
     post_id: "1234567890123456789",
     created_at: new Date().toISOString(),
     ...overrides,

@@ -54,7 +54,7 @@ Before a live X test, obtain separate approval covering API calls, event volume,
 
 After testing, deploy the configuration with X and mock events disabled. Check the active version, management API settings, and public endpoints. Verify that `/health` returns 200, `/webhooks/x` and `/webhooks/mock` both return 404, and queue message and byte counts are zero. Confirm the cron schedule and alerts remain in place.
 
-After a rollback, compare the active version, dashboard settings, and live endpoint responses. If they disagree, keep upstream sends paused, deploy the disabled configuration explicitly, and repeat the checks. Never replay old jobs during recovery.
+Before rolling back, check [connection storage compatibility](production-setup.md#rollback-after-pairing). After a rollback, compare the active version, dashboard settings, and live endpoint responses. If they disagree, keep upstream sends paused, deploy the disabled configuration explicitly, and repeat the checks. Never replay old jobs during recovery.
 
 ## Cloudflare references
 

@@ -8,7 +8,6 @@ const route = {
   route_id: routeID,
   event_types: ["mention", "reply"],
   dm_preview: false,
-  x_login: true,
   connected_at: "2026-12-21T00:03:00.000Z",
 };
 
@@ -48,21 +47,21 @@ function list(routes) {
   );
 }
 
-test("lists connections with recorded sign-in methods and empty selections", () => {
-  const code = "12345678-1234-4234-8234-123456789abd";
+test("lists connections with their selected types, DM preview status and connection time", () => {
+  const dm = "12345678-1234-4234-8234-123456789abd";
   const muted = "12345678-1234-4234-8234-123456789abe";
   const result = list([
     route,
-    { ...route, route_id: code, event_types: ["dm"], dm_preview: true, x_login: false },
+    { ...route, route_id: dm, event_types: ["dm"], dm_preview: true },
     { ...route, route_id: muted, event_types: [] },
   ]);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
   assert.equal(
     result.stdout,
-    `123 ${routeID} mention,reply - x-login ${route.connected_at}\n` +
-      `123 ${code} dm dm-preview code ${route.connected_at}\n` +
-      `123 ${muted} - - x-login ${route.connected_at}\n`,
+    `123 ${routeID} mention,reply - ${route.connected_at}\n` +
+      `123 ${dm} dm dm-preview ${route.connected_at}\n` +
+      `123 ${muted} - - ${route.connected_at}\n`,
   );
 });
 
@@ -78,15 +77,12 @@ test("rejects incomplete and malformed route lists without printing any connecti
     { x_user_id: "124", route_id: routeID },
     { ...route, event_types: undefined },
     { ...route, dm_preview: undefined },
-    { ...route, x_login: undefined },
     { ...route, connected_at: undefined },
-    { ...route, x_login: null },
     { ...route, connected_at: null },
     { ...route, x_user_id: 123 },
     { ...route, route_id: "-".repeat(36) },
     { ...route, event_types: ["unknown"] },
     { ...route, dm_preview: "true" },
-    { ...route, x_login: "false" },
     { ...route, connected_at: "2026-02-30T00:00:00.000Z" },
     null,
   ]) {
