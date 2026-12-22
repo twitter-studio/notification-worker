@@ -1,0 +1,51 @@
+{
+  "originHash" : "d2c68696d4d435f1251da13e979721552c488eec6f5a56f38641a7703f2b5c0e",
+  "pins" : [
+    {
+      "identity" : "javascriptkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftwasm/JavaScriptKit.git",
+      "state" : {
+        "revision" : "c9e8ac504654a32bfb1cd7df3facf42f32709608",
+        "version" : "0.65.0"
+      }
+    },
+    {
+      "identity" : "swift-cloudflare-workers",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/zunda-pixel/swift-cloudflare-workers.git",
+      "state" : {
+        "revision" : "7259d9c728f12edfab9f77fc0ba35a67de47ab18",
+        "version" : "0.6.0"
+      }
+    },
+    {
+      "identity" : "swift-http-types",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-http-types.git",
+      "state" : {
+        "revision" : "622ede3abceeb0e842ff67f711a945042e6b911f",
+        "version" : "1.9.0"
+      }
+    },
+    {
+      "identity" : "swift-syntax",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-syntax",
+      "state" : {
+        "revision" : "050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf",
+        "version" : "604.0.0"
+      }
+    },
+    {
+      "identity" : "swift-webcrypto",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/zunda-pixel/swift-webcrypto.git",
+      "state" : {
+        "revision" : "ba9bf90f18d37e037b55276e4b6fd21b0ef1d875",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}

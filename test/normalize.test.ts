@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { normalizeMockEvents } from "../src/normalize";
+import { normalizeMockEvents } from "./support/swift";
 
 const route_id = crypto.randomUUID();
 const followRoute = crypto.randomUUID();
 const now = new Date("2026-11-04T12:00:00.000Z");
 
 describe("mock event normalization", () => {
-  it("preserves each route, prefixes IDs, converts times to UTC and omits post_id for follows", () => {
-    const result = normalizeMockEvents(
+  it("preserves each route, prefixes IDs, converts times to UTC and omits post_id for follows", async () => {
+    const result = await normalizeMockEvents(
       {
         events: [
           {
@@ -43,12 +43,12 @@ describe("mock event normalization", () => {
     });
   });
 
-  it("drops events over one day old or over five minutes ahead and keeps boundary values", () => {
+  it("drops events over one day old or over five minutes ahead and keeps boundary values", async () => {
     const at = (ms: number) => new Date(now.getTime() + ms).toISOString();
     const day = 24 * 60 * 60 * 1000;
     const minutes = 60 * 1000;
 
-    const result = normalizeMockEvents(
+    const result = await normalizeMockEvents(
       {
         events: [
           { id: "old", route_id, kind: "like", post_id: "1", created_at: at(-day - 1) },

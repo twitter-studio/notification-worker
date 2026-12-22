@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": { "includes": ["**", "!**/worker-configuration.d.ts"] },
+  "files": { "includes": ["**", "!**/worker-configuration.d.ts", "!**/generated", "!.build"] },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": { "enabled": true },
   "assist": { "actions": { "source": { "organizeImports": "on" } } }

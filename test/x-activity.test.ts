@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { handle, MAX_BODY_BYTES } from "../src/app";
-import { handleXQueue, XJobSchema } from "../src/x-queue";
 import { fakeRelay, type PairedRoute, pairedDevice, pairedEnv, testEnv } from "./helpers";
+import { handle, handleXQueue, MAX_BODY_BYTES, XJobSchema } from "./support/swift";
 
 const { recipient } = pairedDevice;
 const secret = "test-x-oauth2-client-secret-0123456789abcdef";
@@ -105,7 +104,7 @@ describe("XAA CRC and endpoints", () => {
     );
     expect(response.status).toBe(400);
     expect(relay.queued).toEqual([]);
-    for (const token of ["{", "}", '"', "a:b", "a,b", "a b", "a\n", "a\u0000"]) {
+    for (const token of ["{", "}", '"', "a:b", "a,b", "a b", "a\n", "a\u0000", "a\u0000{"]) {
       expect(
         (
           await handle(
@@ -477,7 +476,7 @@ describe("notification previews", () => {
         X_PREVIEW_BEARER_TOKEN: bearer,
       },
     });
-    expect(fetch).toHaveBeenCalledWith(new URL(lookup), expect.anything());
+    expect(fetch).toHaveBeenCalledWith(lookup, expect.anything());
     expect(XJobSchema.parse(relay.queued[0]).event.preview).toEqual({
       author: "example",
       excerpt: canary,
@@ -560,8 +559,9 @@ describe("notification previews", () => {
       if (result === "disabled") {
         expect(fetch).not.toHaveBeenCalled();
       } else {
-        expect(fetch).toHaveBeenCalledExactlyOnceWith(new URL(lookup), {
-          headers: { Authorization: `Bearer ${bearer}` },
+        expect(fetch).toHaveBeenCalledExactlyOnceWith(lookup, {
+          headers: { authorization: `Bearer ${bearer}` },
+          method: "GET",
           redirect: "manual",
           signal: expect.any(AbortSignal),
         });
@@ -747,6 +747,38 @@ describe("normalization and retries for allowed events", () => {
       save.resolve();
       vi.useRealTimers();
     }
+  });
+  it("returns 503 without waiting for the other devices when one enqueue fails", async () => {
+    const relay = fakeRelay();
+    let calls = 0;
+    relay.deps.enqueueX = async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("queue");
+      await new Promise(() => {});
+    };
+    const environment = pairedEnv([
+      pairedDevice,
+      { ...pairedDevice, routeID: crypto.randomUUID(), token: `tsr_${"E".repeat(43)}` },
+    ]);
+    const started = Date.now();
+    expect((await post(event(), { relay, environment })).status).toBe(503);
+    expect(calls).toBe(2);
+    expect(Date.now() - started).toBeLessThan(4000);
+  });
+  it("logs an uncaught error without its message", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetch = async () => {
+      throw new Error(canary);
+    };
+    const environment = {
+      ...env(),
+      PAIRING_ROUTES: { getByName: () => ({ fetch }) } as unknown as NonNullable<
+        Env["PAIRING_ROUTES"]
+      >,
+    };
+    expect((await post(event(), { relay: fakeRelay(), environment })).status).toBe(500);
+    expect(errors.mock.calls).toEqual([["Uncaught error: Error"]]);
+    errors.mockRestore();
   });
   it("returns 503 when enqueue fails", async () => {
     const relay = fakeRelay();
@@ -1004,7 +1036,7 @@ describe("notification type allowlist", () => {
       if (mode === "disabled") expect(fetch).not.toHaveBeenCalled();
       else
         expect(fetch).toHaveBeenCalledExactlyOnceWith(
-          new URL(`https://api.x.com/2/tweets/${original}?expansions=author_id`),
+          `https://api.x.com/2/tweets/${original}?expansions=author_id`,
           expect.objectContaining({
             redirect: "manual",
           }),
@@ -1174,6 +1206,14 @@ describe("notification type allowlist", () => {
       expect(relay.queued).toEqual([]);
     },
   );
+
+  it("requires event_uuid on X Chat events even when the payload has an ID", async () => {
+    const relay = fakeRelay();
+    const { event_uuid: _, ...data } = event("chat.received").data;
+    const payload = { id: "123", sender_id: actor, encoded_event: canary };
+    expect((await post({ data: { ...data, payload } }, { relay })).status).toBe(422);
+    expect(relay.queued).toEqual([]);
+  });
 
   it("checks the DM recipient without forwarding message text, X Chat ciphertext, or tokens", async () => {
     const relay = fakeRelay([
@@ -1582,9 +1622,9 @@ describe("DM sender", () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(profile());
     const { job, plain } = await deliver(legacy, environment(), fetch);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
-      new URL(`https://api.x.com/2/users/${sender}?user.fields=profile_image_url`),
+      `https://api.x.com/2/users/${sender}?user.fields=profile_image_url`,
       expect.objectContaining({
-        headers: { Authorization: "Bearer synthetic-preview-bearer" },
+        headers: { authorization: "Bearer synthetic-preview-bearer" },
         redirect: "manual",
       }),
     );

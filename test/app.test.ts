@@ -1,13 +1,25 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { handle, MAX_BODY_BYTES } from "../src/app";
 import { fakeRelay, mockEvent, postMock, signedHeaders, testEnv } from "./helpers";
+import { handle, MAX_BODY_BYTES } from "./support/swift";
 
 async function expectProblem(response: Response, status: number) {
   expect(response.status).toBe(status);
   expect(response.headers.get("Content-Type")).toBe("application/problem+json");
   return response.json<{ title: string; status: number }>();
 }
+
+it.each([
+  ["/health", 405],
+  ["/unknown", 404],
+  ["/v1/pairing/dm-preview/start", 413],
+])("answers an oversized body to %s with %i", async (path, status) => {
+  const request = new Request(`https://worker.test${path}`, {
+    method: "POST",
+    body: "x".repeat(2048),
+  });
+  expect((await handle(request, testEnv())).status).toBe(status);
+});
 
 describe("endpoints", () => {
   it("GET /health returns only status and omits configuration", async () => {

@@ -1,9 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, test } from "vitest";
-import { handle } from "../src/app";
-import { connectConfig } from "../src/connect-config";
-import { pairingStore } from "../src/pairing-store";
 import { testEnv } from "./helpers";
+import { connectConfig, handle } from "./support/swift";
 
 const admin = `tpa_${"A".repeat(43)}`;
 const owner = "111";
@@ -623,18 +621,14 @@ describe("webhook ID for connections", () => {
 
   test("uses the ID saved by /setup when X_WEBHOOK_ID is unset", async () => {
     const env = setupEnv();
-    expect(await connectConfig(env, pairingStore(env))).toBeUndefined();
+    expect(await connectConfig(env)).toBeUndefined();
     await save(env, "5550001");
-    expect((await connectConfig(env, pairingStore(env)))?.webhookID).toBe("5550001");
+    expect((await connectConfig(env))?.webhookID).toBe("5550001");
   });
 
   test("prioritizes X_WEBHOOK_ID over the saved ID and rejects invalid values", async () => {
     await save(setupEnv(), "5550001");
-    expect(
-      (await connectConfig(setupEnv({ X_WEBHOOK_ID: "999" }), pairingStore(setupEnv())))?.webhookID,
-    ).toBe("999");
-    expect(
-      await connectConfig(setupEnv({ X_WEBHOOK_ID: "abc" }), pairingStore(setupEnv())),
-    ).toBeUndefined();
+    expect((await connectConfig(setupEnv({ X_WEBHOOK_ID: "999" })))?.webhookID).toBe("999");
+    expect(await connectConfig(setupEnv({ X_WEBHOOK_ID: "abc" }))).toBeUndefined();
   });
 });

@@ -1,8 +1,13 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, expect, test, vi } from "vitest";
-import { PairingStore, type StoredRoute } from "../src/pairing-store";
-import { type Authorization, refreshAuthorization } from "../src/x-oauth";
 import { storedDevice, testEnv } from "./helpers";
+import {
+  type Authorization,
+  PairingStore,
+  refreshAuthorization,
+  type StoredRoute,
+  storeOf,
+} from "./support/swift";
 
 const user = storedDevice.recipient;
 const storedRoute: StoredRoute = {
@@ -52,10 +57,10 @@ test("refresh uses the fixed token endpoint without redirects and rotates the re
   expect(result.grant.next).toBeGreaterThanOrEqual(now + 90 * 60_000);
   expect(result.grant.expiresAt).toBeGreaterThanOrEqual(now + 120 * 60_000);
   expect(result.grant).not.toHaveProperty("accessToken");
-  const [url, init] = fetch.mock.calls[0] ?? [];
-  expect(url).toBe("https://api.x.com/2/oauth2/token");
-  expect(init?.redirect).toBe("manual");
-  expect(new URLSearchParams(String(init?.body)).get("refresh_token")).toBe("test-old-refresh");
+  const request = fetch.mock.calls[0]?.[0] as Request;
+  expect(request.url).toBe("https://api.x.com/2/oauth2/token");
+  expect(request.redirect).toBe("manual");
+  expect(new URLSearchParams(await request.text()).get("refresh_token")).toBe("test-old-refresh");
 });
 
 test.each([429, 503, 302])("HTTP %i retains the grant for retry", async (status) => {
@@ -95,7 +100,7 @@ test("the Durable Object persists rotation once and skips an overlapping run", a
   await runInDurableObject(stub(), async (_, state) => {
     state.storage.kv.put("pairing", { codes: [], routes: [storedRoute] });
     state.storage.kv.put("x_authorizations", { [user]: grant() });
-    const store = new PairingStore(state, configured());
+    const store = storeOf(new PairingStore(state, configured()));
     await Promise.all([store.refreshAuthorizations(), store.refreshAuthorizations()]);
     const saved = state.storage.kv.get<Record<string, Authorization>>("x_authorizations");
     expect(saved?.[user]?.refreshToken).toBe("test-new-refresh");
@@ -107,7 +112,7 @@ test("the Durable Object removes unused grants without making an X request", asy
   const fetch = vi.spyOn(globalThis, "fetch");
   await runInDurableObject(stub(), async (_, state) => {
     state.storage.kv.put("x_authorizations", { [user]: grant() });
-    await new PairingStore(state, configured()).refreshAuthorizations();
+    await storeOf(new PairingStore(state, configured())).refreshAuthorizations();
     expect(state.storage.kv.get("x_authorizations")).toEqual({});
   });
   expect(fetch).not.toHaveBeenCalled();
@@ -118,7 +123,7 @@ test("the Durable Object backs off on failure and does not retry before the next
   await runInDurableObject(stub(), async (_, state) => {
     state.storage.kv.put("pairing", { codes: [], routes: [storedRoute] });
     state.storage.kv.put("x_authorizations", { [user]: grant() });
-    const store = new PairingStore(state, configured());
+    const store = storeOf(new PairingStore(state, configured()));
     await store.refreshAuthorizations();
     await store.refreshAuthorizations();
     const saved = state.storage.kv.get<Record<string, Authorization>>("x_authorizations");
@@ -143,14 +148,14 @@ test("an in-flight refresh does not block reads or overwrite a later reconnectio
       routes: [{ ...storedRoute, eventTypes: ["mention"] }],
     });
     state.storage.kv.put("x_authorizations", { [user]: grant() });
-    const store = new PairingStore(state, configured());
+    const store = storeOf(new PairingStore(state, configured()));
     const pending = store.refreshAuthorizations();
-    expect(store.authorizationScopes(user)).toContain("offline.access");
+    expect(await store.authorizationScopes(user)).toContain("offline.access");
     expect(
-      store.saveAuthorization(user, { ...grant(), refreshToken: "test-reconnected-refresh" }),
+      await store.saveAuthorization(user, { ...grant(), refreshToken: "test-reconnected-refresh" }),
     ).toBe(true);
-    if (!finish) throw new Error("No pending refresh");
-    finish(Response.json(reply()));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    finish?.(Response.json(reply()));
     await pending;
     expect(
       state.storage.kv.get<Record<string, Authorization>>("x_authorizations")?.[user]?.refreshToken,
@@ -160,13 +165,13 @@ test("an in-flight refresh does not block reads or overwrite a later reconnectio
 });
 
 test("a narrower reconnection cannot replace an existing DM authorization", async () => {
-  await runInDurableObject(stub(), (_, state) => {
+  await runInDurableObject(stub(), async (_, state) => {
     state.storage.kv.put("x_authorizations", {
       [user]: { ...grant(), scopes: [...grant().scopes, "dm.read"] },
     });
-    const store = new PairingStore(state, configured());
-    expect(store.saveAuthorization(user, grant())).toBe(false);
-    expect(store.authorizationScopes(user)).toContain("dm.read");
+    const store = storeOf(new PairingStore(state, configured()));
+    expect(await store.saveAuthorization(user, grant())).toBe(false);
+    expect(await store.authorizationScopes(user)).toContain("dm.read");
   });
 });
 
@@ -197,17 +202,17 @@ test.each([
       });
       const scopes = [...grant().scopes, "dm.read"];
       state.storage.kv.put("x_authorizations", { [user]: { ...grant(), scopes } });
-      const store = new PairingStore(state, configured());
-      const original = store.updateRoute("first", "owner", {});
+      const store = storeOf(new PairingStore(state, configured()));
+      const original = await store.updateRoute("first", "owner", {});
       await store.refreshAuthorizations();
-      const reopened = new PairingStore(state, configured());
+      const reopened = storeOf(new PairingStore(state, configured()));
       await reopened.refreshAuthorizations();
       expect(state.storage.kv.get("x_authorizations")).toEqual({
         [user]: { reauthorizationRequired: true, scopes },
       });
-      expect(reopened.updateRoute("first", "other-owner", {})).toEqual({ kind: "missing" });
-      expect(reopened.updateRoute("third", "other-owner", {})).toEqual(original);
-      expect(reopened.updateRoute("first", "owner", {})).toEqual({
+      expect(await reopened.updateRoute("first", "other-owner", {})).toEqual({ kind: "missing" });
+      expect(await reopened.updateRoute("third", "other-owner", {})).toEqual(original);
+      expect(await reopened.updateRoute("first", "owner", {})).toEqual({
         kind: "updated",
         settings: {
           event_types: ["mention", "reply"],
@@ -215,17 +220,19 @@ test.each([
           reauthorization_required: true,
         },
       });
-      expect(reopened.updateRoute("second", "second-owner", { eventTypes: ["mention"] })).toEqual({
+      expect(
+        await reopened.updateRoute("second", "second-owner", { eventTypes: ["mention"] }),
+      ).toEqual({
         kind: "updated",
         settings: { event_types: ["mention"], dm_preview: true, reauthorization_required: true },
       });
-      expect(reopened.authorizationScopes(user)).toContain("dm.read");
-      expect(reopened.saveAuthorization(user, grant())).toBe(false);
-      expect(reopened.updateRoute("first", "owner", {})).toMatchObject({
+      expect(await reopened.authorizationScopes(user)).toContain("dm.read");
+      expect(await reopened.saveAuthorization(user, grant())).toBe(false);
+      expect(await reopened.updateRoute("first", "owner", {})).toMatchObject({
         settings: { reauthorization_required: true },
       });
-      expect(reopened.saveAuthorization(user, { ...grant(), scopes })).toBe(true);
-      expect(reopened.updateRoute("first", "owner", {})).toEqual(original);
+      expect(await reopened.saveAuthorization(user, { ...grant(), scopes })).toBe(true);
+      expect(await reopened.updateRoute("first", "owner", {})).toEqual(original);
     });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(log.mock.calls).toEqual([
@@ -248,10 +255,10 @@ test("an unrelated invalid_request keeps the grant and never logs provider detai
       routes: [storedRoute],
     });
     state.storage.kv.put("x_authorizations", { [user]: grant() });
-    const store = new PairingStore(state, configured());
-    const original = store.updateRoute("first", "owner", {});
+    const store = storeOf(new PairingStore(state, configured()));
+    const original = await store.updateRoute("first", "owner", {});
     await store.refreshAuthorizations();
-    expect(store.updateRoute("first", "owner", {})).toEqual(original);
+    expect(await store.updateRoute("first", "owner", {})).toEqual(original);
     expect(state.storage.kv.get("x_authorizations")).toMatchObject({
       [user]: { refreshToken: grant().refreshToken, failures: 1 },
     });

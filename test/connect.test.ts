@@ -1,14 +1,17 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { handle } from "../src/app";
-import { issuePairingCode, sourceKey } from "../src/connect";
-import { deliveryTargets, pairingStore } from "../src/pairing-store";
+import { testEnv } from "./helpers";
 import {
   cleanupWorkerSubscriptions,
+  deliveryTargets,
+  dmPreviewGrants,
   ensureSubscriptions,
+  handle,
+  issuePairingCode,
+  pairingStore,
   releaseWorkerSubscriptions,
-} from "../src/x-subscriptions";
-import { testEnv } from "./helpers";
+  sourceKey,
+} from "./support/swift";
 
 const admin = `tpa_${"A".repeat(43)}`;
 const appState = "S".repeat(43);
@@ -195,12 +198,9 @@ async function ageUnsure(env: Env, user: string) {
 // Isolate test state even if the previous test failed midway.
 afterEach(async () => {
   const stub = testEnv().PAIRING_ROUTES?.getByName("routes");
-  if (stub)
-    await runInDurableObject(stub, (instance, state) => {
-      // The connection login grant lives only in memory.
-      (instance as unknown as { dmPreviewGrants: Map<string, unknown> }).dmPreviewGrants.clear();
-      return state.storage.deleteAll();
-    });
+  // The connection login grant lives only in memory.
+  if (stub) await dmPreviewGrants(stub, {});
+  if (stub) await runInDurableObject(stub, (_, state) => state.storage.deleteAll());
 });
 
 function connectEnv(user: string, overrides: Partial<Env> = {}): Env {
@@ -560,10 +560,10 @@ describe("connecting with an X login", () => {
       // Keep the reconciliation marker until cleanup can check the list. An immediate lookup may
       // miss subscriptions that X has yet to list.
       expect(await unsure(env, user)).toBe(true);
-      await cleanupWorkerSubscriptions(env, store(env), x.deps);
+      await cleanupWorkerSubscriptions(env, x.deps);
       expect(await unsure(env, user)).toBe(true);
       await ageUnsure(env, user);
-      await releaseWorkerSubscriptions(env, store(env), user, x.deps);
+      await releaseWorkerSubscriptions(env, user, x.deps);
       expect(await unsure(env, user)).toBe(false);
     }
   });
@@ -578,12 +578,12 @@ describe("connecting with an X login", () => {
       await callback(env, x, `code=x-code&state=${login.state}`, login.cookie),
     );
     // A valid code protects subscriptions even before a route exists.
-    await cleanupWorkerSubscriptions(env, store(env), x.deps);
+    await cleanupWorkerSubscriptions(env, x.deps);
     expect(x.rows.size).toBe(1);
 
     const paired = await pairWithCode(env, x.deps, user, back.code ?? "", manager);
     expect(paired.status).toBe(204);
-    await cleanupWorkerSubscriptions(env, store(env), x.deps);
+    await cleanupWorkerSubscriptions(env, x.deps);
     expect(x.rows.size).toBe(1);
 
     const failing = fakeX({ me: user, failDelete: true });
@@ -601,10 +601,10 @@ describe("connecting with an X login", () => {
     expect(failing.calls.some((call) => call.method === "DELETE")).toBe(true);
     expect(await recorded(env, user)).toEqual(["1"]);
     expect(await store(env).cleanupCandidates()).not.toContain(user);
-    await cleanupWorkerSubscriptions(env, store(env), x.deps);
+    await cleanupWorkerSubscriptions(env, x.deps);
     expect(x.rows.size).toBe(1);
     // Cleanup on disconnect bypasses the backoff.
-    await releaseWorkerSubscriptions(env, store(env), user, x.deps);
+    await releaseWorkerSubscriptions(env, user, x.deps);
     expect(x.rows.size).toBe(0);
     expect(await recorded(env, user)).toEqual([]);
     expect(await store(env).cleanupCandidates()).not.toContain(user);
@@ -839,7 +839,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     expect(await store(env).cleanupCandidates()).toContain(user);
     // Protect subscriptions from cleanup after identity verification.
     expect(await store(env).startProcessing(started.state, Date.now() + 60_000)).toBe(true);
-    await cleanupWorkerSubscriptions(env, store(env), x.deps);
+    await cleanupWorkerSubscriptions(env, x.deps);
     expect(x.rows.has("100")).toBe(true);
     await store(env).finishLogin(started.state);
 
@@ -851,7 +851,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     await store(env).endRelease(user, { failed: false });
     await store(env).finishLogin(next.state);
 
-    await cleanupWorkerSubscriptions(env, store(env), x.deps);
+    await cleanupWorkerSubscriptions(env, x.deps);
     expect(x.rows.has("100")).toBe(false);
   });
 
@@ -943,7 +943,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
 
     x.fixList();
     expect(await store(env).cleanupCandidates()).toContain(user);
-    await cleanupWorkerSubscriptions(env, store(env), x.deps);
+    await cleanupWorkerSubscriptions(env, x.deps);
     expect(x.rows.size).toBe(0);
     // Keep the marker while waiting for X to list new subscriptions. Waiting does not count as
     // failure.
@@ -954,7 +954,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     expect(waiting?.failures).toBe(0);
     expect(waiting?.next).toBeGreaterThan(Date.now() + 50 * 60_000);
     await ageUnsure(env, user);
-    await releaseWorkerSubscriptions(env, store(env), user, x.deps);
+    await releaseWorkerSubscriptions(env, user, x.deps);
     expect(await unsure(env, user)).toBe(false);
     expect(await store(env).cleanupCandidates()).not.toContain(user);
   });
@@ -969,7 +969,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
       hideFromList: true,
     });
     await store(env).recordSubscriptions(user, ["100"]);
-    await releaseWorkerSubscriptions(env, store(env), user, hidden.deps);
+    await releaseWorkerSubscriptions(env, user, hidden.deps);
     expect(await recorded(env, user)).toEqual(["100"]);
 
     const visible = fakeX({
@@ -978,7 +978,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
       failDelete: true,
     });
     await store(env).recordSubscriptions(user, ["100", "999"]);
-    await releaseWorkerSubscriptions(env, store(env), user, visible.deps);
+    await releaseWorkerSubscriptions(env, user, visible.deps);
     expect(await recorded(env, user)).toEqual(["100"]);
     await store(env).forgetSubscriptions(user, ["100"]);
   });
@@ -992,7 +992,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
       deleteReply: { data: { deleted: false } },
     });
     await store(env).recordSubscriptions(user, ["100", "101"]);
-    await releaseWorkerSubscriptions(env, store(env), user, x.deps);
+    await releaseWorkerSubscriptions(env, user, x.deps);
     expect(x.calls.filter((call) => call.method === "DELETE").map((call) => call.path)).toEqual([
       "/2/activity/subscriptions/100",
       "/2/activity/subscriptions/101",
@@ -1021,7 +1021,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     });
     await store(env).markUnsure(user);
     await ageUnsure(env, user);
-    await releaseWorkerSubscriptions(env, store(env), user, x.deps);
+    await releaseWorkerSubscriptions(env, user, x.deps);
     expect([...x.rows.keys()]).toEqual(["101", "102"]);
     expect(await unsure(env, user)).toBe(false);
   });
@@ -1031,7 +1031,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     const user = "2828282828282828282";
     const env = connectEnv(user);
     const x = fakeX({ me: user, existing: [{ event_type: "post.reply.create" }] });
-    await issuePairingCode(store(env), {
+    await issuePairingCode(env, {
       recipient: active,
       managementHash: "a".repeat(64),
       eventTypes: ["reply"],
@@ -1039,7 +1039,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     await store(env).recordSubscriptions(active, ["900"]);
     await store(env).recordSubscriptions(user, ["100"]);
     vi.spyOn(Math, "random").mockReturnValue(0);
-    await cleanupWorkerSubscriptions(env, store(env), x.deps, 1);
+    await cleanupWorkerSubscriptions(env, x.deps, 1);
     vi.restoreAllMocks();
     expect(x.rows.size).toBe(0);
     expect(await recorded(env, active)).toEqual(["900"]);
@@ -1083,8 +1083,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     const user = "3535353535353535353";
     const env = connectEnv(user);
     const x = fakeX({ me: user, failCreate: "chat.received" });
-    const made = await ensureSubscriptions({
-      store: store(env),
+    const made = await ensureSubscriptions(env, {
       recipient: user,
       types: ["dm"],
       webhookID,
@@ -1111,7 +1110,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
 
     // Retry unsent requests five minutes later without counting them as failures.
     const idle = fakeX({ me: user, existing: [{ event_type: "post.reply.create" }] });
-    await releaseWorkerSubscriptions(env, store(env), user, idle.deps, 0);
+    await releaseWorkerSubscriptions(env, user, idle.deps, 0);
     expect(idle.calls).toHaveLength(0);
     expect((await backoff())?.failures).toBe(0);
     expect((await backoff())?.next).toBeLessThanOrEqual(Date.now() + 5 * 60_000);
@@ -1122,7 +1121,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
       existing: [{ event_type: "post.reply.create" }],
       throwOnDelete: true,
     });
-    await releaseWorkerSubscriptions(env, store(env), user, silent.deps);
+    await releaseWorkerSubscriptions(env, user, silent.deps);
     expect((await backoff())?.failures).toBe(1);
 
     // When deletion fails while waiting for reconciliation, retry at the earlier time (five
@@ -1133,7 +1132,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
       existing: [{ event_type: "post.reply.create" }],
       failDelete: true,
     });
-    await releaseWorkerSubscriptions(env, store(env), user, failing.deps);
+    await releaseWorkerSubscriptions(env, user, failing.deps);
     expect((await backoff())?.failures).toBe(2);
     expect((await backoff())?.next).toBeLessThan(Date.now() + 15 * 60_000);
   });
@@ -1142,7 +1141,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
     const user = "3434343434343434343";
     const env = connectEnv(user);
     const issue = () =>
-      issuePairingCode(store(env), {
+      issuePairingCode(env, {
         recipient: user,
         managementHash: "a".repeat(64),
         eventTypes: ["reply"],
@@ -1213,12 +1212,12 @@ describe("keeping Worker subscriptions in step with connections", () => {
     expect(x.calls).toHaveLength(0);
   });
 
-  test("counts IPv6 sources per /64 and IPv4 per address", () => {
-    expect(sourceKey("192.0.2.1")).toBe("192.0.2.1");
-    expect(sourceKey("2001:db8:0:1::5")).toBe("2001:db8:0:1::/64");
-    expect(sourceKey("2001:DB8:0000:0001:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:0:1::/64");
-    expect(sourceKey("::1")).toBe("0:0:0:0::/64");
-    expect(sourceKey("::ffff:192.0.2.1")).toBe("192.0.2.1");
+  test("counts IPv6 sources per /64 and IPv4 per address", async () => {
+    expect(await sourceKey("192.0.2.1")).toBe("192.0.2.1");
+    expect(await sourceKey("2001:db8:0:1::5")).toBe("2001:db8:0:1::/64");
+    expect(await sourceKey("2001:DB8:0000:0001:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:0:1::/64");
+    expect(await sourceKey("::1")).toBe("0:0:0:0::/64");
+    expect(await sourceKey("::ffff:192.0.2.1")).toBe("192.0.2.1");
   });
 
   test("keeps no X token or client secret anywhere in the Durable Object", async () => {
@@ -1246,11 +1245,7 @@ describe("keeping Worker subscriptions in step with connections", () => {
 async function heldGrants(env: Env): Promise<number> {
   const stub = env.PAIRING_ROUTES?.getByName("routes");
   if (!stub) throw new Error("Missing store");
-  return runInDurableObject(
-    stub,
-    (instance) =>
-      (instance as unknown as { dmPreviewGrants: Map<string, unknown> }).dmPreviewGrants.size,
-  );
+  return (await dmPreviewGrants(stub)).length;
 }
 
 describe("connecting with DM message previews in one login", () => {

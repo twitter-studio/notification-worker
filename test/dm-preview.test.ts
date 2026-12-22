@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type DmPreviewSource, sealDmPreview } from "../src/dm-preview";
+import { type DmPreviewSource, sealDmPreview } from "./support/swift";
 
 const recipient = "1111111111111111111";
 const routeID = crypto.randomUUID();

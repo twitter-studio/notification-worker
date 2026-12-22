@@ -2,17 +2,18 @@
 // Read the key from the untracked .dev.vars file. Command arguments and inline assignments like
 // `MOCK_WEBHOOK_SECRET=… node …` would leave the key in shell history.
 import { createHmac, randomUUID } from "node:crypto";
-import { RelayRouteID } from "../src/normalize.ts";
 
 const [origin, routeID, kind = "mention", postId = "1234567890123456789"] = process.argv.slice(2);
 const worker = URL.parse(origin ?? "");
-const route = RelayRouteID.safeParse(routeID);
+const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+  routeID ?? "",
+);
 const secret = process.env.MOCK_WEBHOOK_SECRET;
 if (
   worker?.protocol !== "https:" ||
   worker.port ||
   (origin !== worker.origin && origin !== `${worker.origin}/`) ||
-  !route.success ||
+  !isUUID ||
   secret === undefined ||
   secret.length < 32
 ) {
@@ -24,7 +25,7 @@ if (
 const event = {
   id: randomUUID(),
   kind,
-  route_id: route.data,
+  route_id: routeID.toLowerCase(),
   created_at: new Date().toISOString(),
 };
 if (kind !== "follow") event.post_id = postId;

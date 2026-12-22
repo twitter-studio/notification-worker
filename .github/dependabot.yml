@@ -24,6 +24,12 @@ updates:
         patterns:
           - actions/setup-node
           - pnpm/action-setup
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
   - package-ecosystem: npm
     directory: /
     schedule:

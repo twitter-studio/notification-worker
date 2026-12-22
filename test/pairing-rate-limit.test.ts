@@ -1,7 +1,7 @@
 import { env as workerEnv } from "cloudflare:workers";
 import { describe, expect, test, vi } from "vitest";
-import { handle } from "../src/app";
 import { fakeRelay, testEnv } from "./helpers";
+import { handle } from "./support/swift";
 
 declare global {
   namespace Cloudflare {
@@ -34,7 +34,7 @@ describe("pre-authentication rate limits on the pairing API", () => {
     expect(namespace).toBeDefined();
     if (!namespace) return;
     const stub = namespace.getByName("routes");
-    const reserve = vi.spyOn(stub, "reserveCode");
+    const reserve = vi.spyOn(stub, "fetch");
     const get = vi.spyOn(namespace, "getByName").mockReturnValue(stub);
     try {
       const limit = vi.fn(async () => ({ success: false }));

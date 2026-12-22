@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { relayEndpoint } from "../src/config";
-import { handleXQueue, relayBinding, XJobSchema, xEventID } from "../src/x-queue";
 import { fakeRelay, type PairedRoute, pairedDevice, pairedEnv } from "./helpers";
+import { handleXQueue, relayBinding, relayEndpoint, XJobSchema, xEventID } from "./support/swift";
 
 const event = {
   type: "mention",
@@ -20,7 +19,7 @@ async function job() {
       event_id: await xEventID(enabled().X_EVENT_ID_SECRET, recipient, event),
     },
     relay_binding: await relayBinding(
-      { endpoint: relayEndpoint(enabled().RELAY_URL), token },
+      { endpoint: await relayEndpoint(enabled().RELAY_URL), token },
       recipient,
       routeID,
     ),
@@ -82,7 +81,11 @@ describe("delivery from the persistent X event queue", () => {
       { ...follow, ...username, follower_name: "direction\u202Econtrol" },
       { ...follow, ...username, follower_image: `${image.follower_image}#anchor` },
     ]) {
-      expect(XJobSchema.safeParse({ ...input, event: invalid }).success).toBe(false);
+      const relay = fakeRelay();
+      const item = message({ ...input, event: invalid });
+      await handleXQueue([item], enabled(), relay.deps);
+      expect(relay.sent).toEqual([]);
+      expect(item.ack).toHaveBeenCalledOnce();
     }
   });
   it("stops after a 422 without dropping follower fields or retrying the job", async () => {
@@ -105,18 +108,18 @@ describe("delivery from the persistent X event queue", () => {
     expect(item.retry).not.toHaveBeenCalled();
   });
   it.each([401, 422])(
-    "keeps a terminal %i when discarding the response body fails",
+    "stops at a terminal %i on the retry after the response body could not be read",
     async (status) => {
       const response = new Response("invalid", { status });
       const reader = response.body?.getReader();
-      const relay = fakeRelay([response]);
+      const relay = fakeRelay([response, new Response(null, { status })]);
       const item = message(await job());
       try {
         await handleXQueue([item], enabled(), relay.deps);
       } finally {
         reader?.releaseLock();
       }
-      expect(relay.sent).toHaveLength(1);
+      expect(relay.sent).toHaveLength(2);
       expect(item.ack).toHaveBeenCalledOnce();
       expect(item.retry).not.toHaveBeenCalled();
     },

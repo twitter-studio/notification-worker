@@ -1,13 +1,12 @@
 import { env } from "cloudflare:workers";
-import { handle } from "../src/app";
-import type { PairingStore, StoredRoute } from "../src/pairing-store";
+import { fixedRoutes, handle, type PairedRoute, type StoredRoute } from "./support/swift";
+
+export type { PairedRoute };
 
 /** Use vitest.config.ts bindings unless replaced by `overrides`. */
 export function testEnv(overrides: Partial<Env> = {}): Env {
   return { ...env, CONNECT_LIMITER: { limit: async () => ({ success: true }) }, ...overrides };
 }
-
-export type PairedRoute = ReturnType<PairingStore["targets"]>[number];
 
 export const pairedDevice: PairedRoute = {
   recipient: "1111111111111111111",
@@ -26,9 +25,7 @@ export function pairedEnv(routes: PairedRoute[], overrides: Partial<Env> = {}): 
   return testEnv({
     ENABLE_X_ACTIVITY: "true",
     PAIRING_ADMIN_TOKEN: `tpa_${"A".repeat(43)}`,
-    PAIRING_ROUTES: {
-      getByName: () => ({ targets: async () => routes }),
-    } as unknown as DurableObjectNamespace<PairingStore>,
+    PAIRING_ROUTES: fixedRoutes(routes),
     ...overrides,
   });
 }

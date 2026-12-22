@@ -3,10 +3,10 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 // Run tests in workerd. Node.js could let tests pass using APIs unavailable in production.
 export default defineConfig({
-  test: { exclude: [...configDefaults.exclude, "test/scripts/**"] },
+  test: { exclude: [...configDefaults.exclude, "test/scripts/**", ".build/**"] },
   plugins: [
     cloudflareTest({
-      main: "./src/pairing-worker.ts",
+      main: "./test/support/worker.ts",
       wrangler: { configPath: "./wrangler.example.jsonc" },
       miniflare: {
         durableObjects: { PAIRING_ROUTES: { className: "PairingStore", useSQLite: true } },
