@@ -91,7 +91,7 @@ describe("Worker monitoring without personal data", () => {
       },
     });
     await recordQueueState({
-      metrics: async () => ({ backlogCount: 0, backlogBytes: -1 }),
+      metrics: async () => ({ backlogCount: Number.NaN, backlogBytes: -1 }),
     });
     expect(error).toHaveBeenCalledTimes(2);
     for (const [entry] of error.mock.calls)

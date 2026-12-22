@@ -14,7 +14,7 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", from: "0.65.0"),
-    .package(url: "https://github.com/zunda-pixel/swift-cloudflare-workers.git", from: "0.6.0"),
+    .package(url: "https://github.com/zunda-pixel/swift-cloudflare-workers.git", from: "0.7.0"),
     .package(url: "https://github.com/zunda-pixel/swift-webcrypto.git", from: "0.1.0"),
   ],
   targets: [
@@ -28,13 +28,18 @@ let package = Package(
       swiftSettings: settings
     ),
     .executableTarget(
-      name: "NotificationWorker", dependencies: ["NotificationCore", .product(name: "CloudflareWorkers", package: "swift-cloudflare-workers")],
+      name: "NotificationWorker",
+      dependencies: [
+        .target(name: "NotificationCore"),
+        .product(name: "CloudflareWorkers", package: "swift-cloudflare-workers"),
+      ],
       swiftSettings: settings),
     // Exposes internals to vitest. A separate product keeps these hooks out of the deployed Wasm.
     .executableTarget(
       name: "TestHarness",
       dependencies: [
-        "NotificationCore", .product(name: "CloudflareWorkers", package: "swift-cloudflare-workers"),
+        .target(name: "NotificationCore"),
+        .product(name: "CloudflareWorkers", package: "swift-cloudflare-workers"),
         .product(name: "JavaScriptKit", package: "JavaScriptKit"),
       ], swiftSettings: settings),
   ]

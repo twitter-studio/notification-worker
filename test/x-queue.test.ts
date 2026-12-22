@@ -200,6 +200,22 @@ describe("delivery from the persistent X event queue", () => {
       errors.mockRestore();
     }
   });
+  it("discards messages that JSON cannot represent and still delivers the rest of the batch", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const relay = fakeRelay();
+      const items = [message(undefined), message(1n), message(await job())];
+      await handleXQueue(items, enabled(), relay.deps);
+      for (const item of items) {
+        expect(item.ack).toHaveBeenCalledOnce();
+        expect(item.retry).not.toHaveBeenCalled();
+      }
+      expect(relay.sent).toHaveLength(1);
+      expect(errors).toHaveBeenCalledTimes(2);
+    } finally {
+      errors.mockRestore();
+    }
+  });
   it("skips disabled, invalid, stale, future, and reassigned jobs", async () => {
     const input = await job();
     const newRoute = { ...route, routeID: crypto.randomUUID() };
