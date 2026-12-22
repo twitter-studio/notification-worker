@@ -187,8 +187,11 @@ final class KeyMaterialCollector: @unchecked Sendable {
 
     func signer(_ userID: String) -> JSON {
       [
-        "userID": .string(userID), "publicKeyVersion": .string(version), "publicKey": .string(signingKey),
-        "identityPublicKey": .string(publicKey), "identityPublicKeySignature": .string(signature),
+        "userID": .string(userID),
+        "publicKeyVersion": .string(version),
+        "publicKey": .string(signingKey),
+        "identityPublicKey": .string(publicKey),
+        "identityPublicKeySignature": .string(signature),
       ]
     }
   }
@@ -255,7 +258,9 @@ final class KeyMaterialCollector: @unchecked Sendable {
     var pagination: String?
     pages: for page in 0..<5 where peers.count < 20 {
       var query = [
-        ("max_results", "20"), ("type", "direct"), ("expansions", "participant_ids"),
+        ("max_results", "20"),
+        ("type", "direct"),
+        ("expansions", "participant_ids"),
         ("chat_conversation.fields", "id,type"),
       ]
       if let pagination { query.append(("pagination_token", pagination)) }
@@ -332,10 +337,13 @@ final class KeyMaterialCollector: @unchecked Sendable {
     var rotations = JSONObject()
     func material() -> JSON {
       [
-        "userID": .string(owner), "identityKeyVersion": .string(latest.version),
-        "identityPublicKey": .string(latest.publicKey), "signingPublicKey": .string(latest.signingKey),
+        "userID": .string(owner),
+        "identityKeyVersion": .string(latest.version),
+        "identityPublicKey": .string(latest.publicKey),
+        "signingPublicKey": .string(latest.signingKey),
         "recoveryConfiguration": .string(Base64.encode(Array((latest.recoveryConfig ?? [:]).text.utf8))),
-        "signingKeys": .array(signingKeys), "keyChangesByConversation": .object(rotations),
+        "signingKeys": .array(signingKeys),
+        "keyChangesByConversation": .object(rotations),
       ]
     }
     // Count only the bytes a new conversation adds, including the separating comma.

@@ -24,8 +24,16 @@ package struct XJob: Sendable {
   let event: JSON
 
   private static let eventKeys: Set<String> = [
-    "event_id", "type", "post_id", "occurred_at", "route_id", "preview", "follower_username", "follower_name",
-    "follower_image", "dm_preview",
+    "event_id",
+    "type",
+    "post_id",
+    "occurred_at",
+    "route_id",
+    "preview",
+    "follower_username",
+    "follower_name",
+    "follower_image",
+    "dm_preview",
   ]
 
   package init?(_ json: JSON) {

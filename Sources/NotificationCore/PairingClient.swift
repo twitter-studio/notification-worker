@@ -179,8 +179,10 @@ package struct PairingClient: @unchecked Sendable {
     try await call(
       .claimDMPreviewGrant,
       [
-        "managementHash": .string(request.managementHash), "recipient": .string(recipient),
-        "routeID": .string(request.routeID), "requestID": .string(request.requestID),
+        "managementHash": .string(request.managementHash),
+        "recipient": .string(recipient),
+        "routeID": .string(request.routeID),
+        "requestID": .string(request.requestID),
         "appState": .string(request.appState),
       ]) == true
   }

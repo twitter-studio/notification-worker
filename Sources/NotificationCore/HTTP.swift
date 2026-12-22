@@ -168,9 +168,13 @@ func authorizeURL(
   clientID: String, redirectURI: String, scopes: [String], state: String, verifier: String
 ) async throws -> String {
   let query = [
-    ("response_type", "code"), ("client_id", clientID), ("redirect_uri", redirectURI),
-    ("scope", scopes.joined(separator: " ")), ("state", state),
-    ("code_challenge", Base64.encodeURL(try await sha256(verifier))), ("code_challenge_method", "S256"),
+    ("response_type", "code"),
+    ("client_id", clientID),
+    ("redirect_uri", redirectURI),
+    ("scope", scopes.joined(separator: " ")),
+    ("state", state),
+    ("code_challenge", Base64.encodeURL(try await sha256(verifier))),
+    ("code_challenge_method", "S256"),
   ]
   return "https://x.com/i/oauth2/authorize?\(FormEncoding.encode(query))"
 }

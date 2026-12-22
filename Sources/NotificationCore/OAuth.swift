@@ -28,7 +28,10 @@ struct Identity: Sendable {
   ) async -> Identity? {
     let request = try? Request.xToken(
       [
-        ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirectURI), ("code_verifier", verifier),
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", redirectURI),
+        ("code_verifier", verifier),
       ], clientID: config.clientID, clientSecret: config.clientSecret)
     guard let request, let response = try? await deps.fetch(request, .seconds(10)), response.status == .ok,
       let token = response.json(), let accessToken = token["access_token"]?.string, isTokenValue(accessToken),
@@ -84,14 +87,24 @@ package enum Refresh: Sendable {
     let now = JavaScript.now()
     return .refreshed(
       grant: [
-        "refreshToken": .string(refreshToken), "scopes": JSON(scopes), "expiresAt": JSON(now + expiresIn * 1000),
-        "next": JSON(now + min(90 * 60_000, expiresIn * 750)), "failures": 0,
+        "refreshToken": .string(refreshToken),
+        "scopes": JSON(scopes),
+        "expiresAt": JSON(now + expiresIn * 1000),
+        "next": JSON(now + min(90 * 60_000, expiresIn * 750)),
+        "failures": 0,
       ])
   }
 
   private static let knownErrors = [
-    "invalid_grant", "invalid_request", "invalid_client", "invalid_scope", "invalid_token", "unauthorized_client",
-    "unsupported_grant_type", "temporarily_unavailable", "server_error",
+    "invalid_grant",
+    "invalid_request",
+    "invalid_client",
+    "invalid_scope",
+    "invalid_token",
+    "unauthorized_client",
+    "unsupported_grant_type",
+    "temporarily_unavailable",
+    "server_error",
   ]
 
   private static func failure(_ status: Int, _ body: JSON?) -> Refresh {

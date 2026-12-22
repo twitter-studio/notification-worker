@@ -67,7 +67,9 @@ struct Profile: Sendable {
 func dmSender(_ senderID: String, _ value: JSON?) -> JSON? {
   guard let profile = Profile(value), profile.id == senderID, let username = profile.username else { return nil }
   return [
-    "id": .string(senderID), "username": .string(username), "name": profile.name.map(JSON.string),
+    "id": .string(senderID),
+    "username": .string(username),
+    "name": profile.name.map(JSON.string),
     "profile_image_url": profile.image.map(JSON.string),
   ]
 }
@@ -127,7 +129,8 @@ func followerFields(_ source: JSON, users: [JSON], previewEnabled: Bool) -> JSON
   guard !profiles.contains(where: \.withheld) else { return ["follower_username": .string(username)] }
   let same = profiles.filter { $0.username?.lowercased() == username.lowercased() }
   return [
-    "follower_username": .string(username), "follower_name": same.lazy.compactMap(\.name).first.map(JSON.string),
+    "follower_username": .string(username),
+    "follower_name": same.lazy.compactMap(\.name).first.map(JSON.string),
     "follower_image": same.lazy.compactMap(\.image).first.map(JSON.string),
   ]
 }
@@ -144,7 +147,9 @@ struct PreviewLookup: Sendable {
       Log.object(
         .info,
         [
-          "event": "x_preview_lookup", "purpose": purpose.map(JSON.string), "outcome": .string(outcome),
+          "event": "x_preview_lookup",
+          "purpose": purpose.map(JSON.string),
+          "outcome": .string(outcome),
           "status": status.map { JSON($0) },
         ])
     }
@@ -209,7 +214,9 @@ struct PreviewLookup: Sendable {
       }
     guard let actor = await actor, let author = actor.username, let excerpt else { return nil }
     return [
-      "author": .string(author), "excerpt": .string(excerpt), "author_name": actor.name.map(JSON.string),
+      "author": .string(author),
+      "excerpt": .string(excerpt),
+      "author_name": actor.name.map(JSON.string),
       "author_image": actor.image.map(JSON.string),
     ]
   }

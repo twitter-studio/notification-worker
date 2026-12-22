@@ -99,7 +99,9 @@ enum Pairing {
       let result = try await store.registerRoute(
         try await sha256Hex(code),
         [
-          "recipient": .string(recipient), "routeID": .string(routeID), "token": .string(token),
+          "recipient": .string(recipient),
+          "routeID": .string(routeID),
+          "token": .string(token),
           "managementHash": .string(managementHash),
         ])
       return .empty(result == "connected" ? 204 : result == "invalid" ? 401 : 409, .noStore)
@@ -148,7 +150,9 @@ enum Pairing {
       var budget = SubrequestBudget(remaining: 1)
       let outcome = await Relay.send(
         [
-          "event_id": "pairing_test_\(JavaScript.randomUUID())", "type": "follow", "route_id": route["routeID"],
+          "event_id": "pairing_test_\(JavaScript.randomUUID())",
+          "type": "follow",
+          "route_id": route["routeID"],
           "occurred_at": .string(JavaScript.isoString(JavaScript.now())),
         ], to: config, deps, budget: &budget)
       switch outcome {

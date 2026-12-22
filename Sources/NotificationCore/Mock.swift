@@ -51,8 +51,11 @@ package struct MockWebhook {
     let relayEvents = kept.map { event -> JSON in
       [
         // Prefix mock IDs to avoid collisions with X event IDs.
-        "event_id": "mock:\(event.id)", "type": .string(event.kind.rawValue), "route_id": .string(event.routeID),
-        "post_id": event.postID.map(JSON.string), "occurred_at": .string(JavaScript.isoString(event.createdAt)),
+        "event_id": "mock:\(event.id)",
+        "type": .string(event.kind.rawValue),
+        "route_id": .string(event.routeID),
+        "post_id": event.postID.map(JSON.string),
+        "occurred_at": .string(JavaScript.isoString(event.createdAt)),
       ]
     }
     return (relayEvents, events.count - kept.count)

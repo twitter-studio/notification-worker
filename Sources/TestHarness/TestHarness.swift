@@ -118,9 +118,11 @@ struct TestHarness: Worker {
       return .array(
         try await RelayTarget.all(settings).map { target in
           [
-            "recipient": .string(target.recipient), "routeID": .string(target.routeID),
+            "recipient": .string(target.recipient),
+            "routeID": .string(target.routeID),
             "config": ["endpoint": .string(target.config.endpoint), "token": .string(target.config.token)],
-            "eventTypes": JSON(target.types.map(\.rawValue)), "dmPreviewKey": target.dmPreviewKey.map(JSON.string),
+            "eventTypes": JSON(target.types.map(\.rawValue)),
+            "dmPreviewKey": target.dmPreviewKey.map(JSON.string),
           ]
         })
     case "sourceKey": return .string(sourceKey(try string(0)))

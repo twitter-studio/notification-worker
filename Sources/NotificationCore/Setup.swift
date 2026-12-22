@@ -79,8 +79,11 @@ struct Setup {
     let state = try random(), verifier = try random(), browser = try random()
     let redirectURI = "\(url.origin)/oauth/callback"
     try await store.beginSetup([
-      "state": .string(state), "verifier": .string(verifier), "browserHash": .string(try await sha256Hex(browser)),
-      "redirectURI": .string(redirectURI), "expires": JSON(JavaScript.now() + Int64(Self.lifetimeSeconds) * 1000),
+      "state": .string(state),
+      "verifier": .string(verifier),
+      "browserHash": .string(try await sha256Hex(browser)),
+      "redirectURI": .string(redirectURI),
+      "expires": JSON(JavaScript.now() + Int64(Self.lifetimeSeconds) * 1000),
     ])
     let location = try await authorizeURL(
       clientID: config.clientID, redirectURI: redirectURI, scopes: Self.scopes, state: state, verifier: verifier)
@@ -198,7 +201,9 @@ private struct WebhookAPI {
     // Read the response only to identify X error names. Never display or log it.
     let text = created.json()?.text ?? ""
     let reasons: [(String, SetupMessage)] = [
-      ("WebhookLimitExceeded", .limit), ("CrcValidationFailed", .crcFailed), ("UrlValidationFailed", .urlRejected),
+      ("WebhookLimitExceeded", .limit),
+      ("CrcValidationFailed", .crcFailed),
+      ("UrlValidationFailed", .urlRejected),
       ("DuplicateUrlFailed", .duplicate),
     ]
     return .failed(reasons.first { text.contains($0.0) }?.1 ?? .createFailed, others: webhooks)

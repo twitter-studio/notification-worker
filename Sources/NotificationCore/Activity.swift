@@ -26,7 +26,9 @@ struct XEvent: Sendable {
 
   var fields: JSONObject {
     let event: JSON = [
-      "type": .string(type.rawValue), "post_id": postID.map(JSON.string), "occurred_at": .string(occurredAtText),
+      "type": .string(type.rawValue),
+      "post_id": postID.map(JSON.string),
+      "occurred_at": .string(occurredAtText),
     ]
     return event.object!.merging(follower.object!)
   }
@@ -39,8 +41,13 @@ enum XWebhook: Sendable {
   case events([XEvent], recipient: String)
 
   private static let types: [String: NotificationType] = [
-    "post.mention.create": .mention, "post.reply.create": .reply, "post.quote.create": .quote,
-    "post.repost.create": .retweet, "like.create": .like, "follow.follow": .follow, "dm.received": .dm,
+    "post.mention.create": .mention,
+    "post.reply.create": .reply,
+    "post.quote.create": .quote,
+    "post.repost.create": .retweet,
+    "like.create": .like,
+    "follow.follow": .follow,
+    "dm.received": .dm,
     "chat.received": .dm,
   ]
 
@@ -91,7 +98,13 @@ enum XWebhook: Sendable {
   }
 
   private static let envelopeMarkers = [
-    "event_type", "events", "job_id", "replay_event", "replay_job_status", "for_user_id", "tweet_create_events",
+    "event_type",
+    "events",
+    "job_id",
+    "replay_event",
+    "replay_job_status",
+    "for_user_id",
+    "tweet_create_events",
   ]
 
   /// Describes an unknown format without its values.
@@ -105,7 +118,8 @@ enum XWebhook: Sendable {
       }
     }
     return [
-      "root": kind(json), "data": json["data"].map(kind) ?? "missing",
+      "root": kind(json),
+      "data": json["data"].map(kind) ?? "missing",
       "markers": JSON(envelopeMarkers.filter { json[$0] != nil }),
     ]
   }
@@ -117,12 +131,28 @@ private struct Check {
   private(set) var fields: [String] = []
 
   private static let known: Set<String> = [
-    "data", "data.event_type", "data.created_at", "data.event_uuid", "data.filter", "data.filter.user_id",
-    "data.payload", "data.payload.id", "data.payload.author_id", "data.payload.in_reply_to_user_id",
-    "data.payload.entities", "data.payload.entities.mentions", "data.payload.entities.mentions.*",
-    "data.payload.entities.mentions.*.id", "data.payload.referenced_tweets", "data.payload.liked_tweet_id",
-    "data.payload.liked_tweet_author_id", "data.payload.liking_user_id", "data.payload.source.data.id",
-    "data.payload.target.data.id", "data.payload.direct_message_events", "data.payload.sender_id",
+    "data",
+    "data.event_type",
+    "data.created_at",
+    "data.event_uuid",
+    "data.filter",
+    "data.filter.user_id",
+    "data.payload",
+    "data.payload.id",
+    "data.payload.author_id",
+    "data.payload.in_reply_to_user_id",
+    "data.payload.entities",
+    "data.payload.entities.mentions",
+    "data.payload.entities.mentions.*",
+    "data.payload.entities.mentions.*.id",
+    "data.payload.referenced_tweets",
+    "data.payload.liked_tweet_id",
+    "data.payload.liked_tweet_author_id",
+    "data.payload.liking_user_id",
+    "data.payload.source.data.id",
+    "data.payload.target.data.id",
+    "data.payload.direct_message_events",
+    "data.payload.sender_id",
     "data.payload.encoded_event",
   ]
 
@@ -310,7 +340,8 @@ private struct Parser {
             type: .dm, sourceID: message.id, occurredAt: createdAt,
             // Deliver the sender even for a DM with no text, such as an image-only message.
             dmPreviewSource: [
-              "kind": "legacy", "excerpt": excerpt(of: message.text).map(JSON.string),
+              "kind": "legacy",
+              "excerpt": excerpt(of: message.text).map(JSON.string),
               "sender": dmSender(message.senderID, users?[message.senderID]?["data"]),
             ],
             dmSenderID: message.senderID)
@@ -345,8 +376,11 @@ private struct Parser {
     else { return nil }
     let keyChange = payload["conversation_key_change_event"]?.string.flatMap { isPaddedBase64($0, limit: 2400) ? $0 : nil }
     return [
-      "kind": "x_chat", "sender_id": .string(senderID), "conversation_id": .string(conversation),
-      "conversation_key_version": .string(keyVersion), "encoded_event": .string(encoded),
+      "kind": "x_chat",
+      "sender_id": .string(senderID),
+      "conversation_id": .string(conversation),
+      "conversation_key_version": .string(keyVersion),
+      "encoded_event": .string(encoded),
       "conversation_key_change_event": keyChange.map(JSON.string),
     ]
   }

@@ -35,7 +35,9 @@ package enum Observation: Sendable {
       let delayed = (backlog > 0 || bytes > 0) && (unknownAge || oldestAge >= Self.backlogAlertSeconds)
       counts = ["heartbeat_count": 1, "attention_count": delayed ? 1 : 0]
       extra = [
-        "backlog_count": JSON(backlog), "backlog_bytes": JSON(bytes), "oldest_age_seconds": JSON(oldestAge),
+        "backlog_count": JSON(backlog),
+        "backlog_bytes": JSON(bytes),
+        "oldest_age_seconds": JSON(oldestAge),
         "unknown_age_count": unknownAge ? 1 : 0,
       ]
     case .metricsUnavailable:

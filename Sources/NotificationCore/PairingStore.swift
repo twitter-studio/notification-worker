@@ -289,8 +289,11 @@ package final class PairingStore: DurableObject {
         throw WorkersError.unexpectedValue("route metadata")
       }
       let route: JSON = [
-        "x_user_id": route["recipient"], "route_id": route["routeID"], "event_types": route["eventTypes"],
-        "dm_preview": .bool(route["dmPreviewKey"] != nil), "connected_at": .string(JavaScript.isoString(connectedAt)),
+        "x_user_id": route["recipient"],
+        "route_id": route["routeID"],
+        "event_types": route["eventTypes"],
+        "dm_preview": .bool(route["dmPreviewKey"] != nil),
+        "connected_at": .string(JavaScript.isoString(connectedAt)),
       ]
       return route
     }
@@ -365,8 +368,11 @@ package final class PairingStore: DurableObject {
       // A key shared by several routes makes device ownership ambiguous.
       let key = route["dmPreviewKey"]?.string.flatMap { key in keys.count { $0 == key } == 1 ? key : nil }
       return [
-        "recipient": route["recipient"], "routeID": route["routeID"], "token": route["token"],
-        "eventTypes": route["eventTypes"], "dmPreviewKey": key.map(JSON.string),
+        "recipient": route["recipient"],
+        "routeID": route["routeID"],
+        "token": route["token"],
+        "eventTypes": route["eventTypes"],
+        "dmPreviewKey": key.map(JSON.string),
       ]
     }
   }
@@ -674,7 +680,8 @@ package final class PairingStore: DurableObject {
         failures += 1
         let delay = min((5 * minute) << min(failures - 1, 20), 24 * 60 * minute)
         backoff[recipient] = [
-          "failures": JSON(failures), "next": JSON(min(JavaScript.now() + delay, retryAt ?? .max)),
+          "failures": JSON(failures),
+          "next": JSON(min(JavaScript.now() + delay, retryAt ?? .max)),
         ]
       } else {
         backoff[recipient] = retryAt.map { ["failures": JSON(failures), "next": JSON($0)] }

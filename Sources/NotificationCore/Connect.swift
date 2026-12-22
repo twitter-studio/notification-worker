@@ -103,11 +103,17 @@ struct Connect {
     let redirectURI = "\(url.origin)/oauth/callback"
     let requested = (scopes(for: parameters.types) + (try await store.authorizationScopes(parameters.recipient))).unique
     try await store.beginLogin([
-      "oauthScopes": JSON(requested), "state": .string(state), "verifier": .string(verifier),
-      "browserHash": .string(try await sha256Hex(browser)), "managementHash": .string(parameters.managementHash),
-      "appState": .string(parameters.appState), "recipient": .string(parameters.recipient),
-      "eventTypes": JSON(parameters.types), "redirectURI": .string(redirectURI),
-      "expires": JSON(JavaScript.now() + Self.loginLifetime), "dmPreview": holdsGrant ? true : nil,
+      "oauthScopes": JSON(requested),
+      "state": .string(state),
+      "verifier": .string(verifier),
+      "browserHash": .string(try await sha256Hex(browser)),
+      "managementHash": .string(parameters.managementHash),
+      "appState": .string(parameters.appState),
+      "recipient": .string(parameters.recipient),
+      "eventTypes": JSON(parameters.types),
+      "redirectURI": .string(redirectURI),
+      "expires": JSON(JavaScript.now() + Self.loginLifetime),
+      "dmPreview": holdsGrant ? true : nil,
     ])
     let location = try await authorizeURL(
       clientID: config.setup.clientID, redirectURI: redirectURI, scopes: requested, state: state, verifier: verifier)
@@ -194,7 +200,9 @@ struct Connect {
       throw Failure.busy
     }
     let grant: JSON = [
-      "refreshToken": .string(refreshToken), "expiresAt": JSON(expiresAt), "scopes": JSON(identity.scopes),
+      "refreshToken": .string(refreshToken),
+      "expiresAt": JSON(expiresAt),
+      "scopes": JSON(identity.scopes),
     ]
     guard try await store.saveAuthorization(recipient, grant) else { throw Failure.unavailable }
     let store = store
@@ -215,8 +223,10 @@ struct Connect {
       try? await store.holdDMPreviewGrant(
         managementHash: managementHash, recipient: recipient,
         [
-          "accessToken": .string(identity.accessToken), "userID": .string(identity.userID),
-          "expires": JSON(JavaScript.now() + PairingStore.dmPreviewGrantLifetime), "codeHash": .string(codeHash),
+          "accessToken": .string(identity.accessToken),
+          "userID": .string(identity.userID),
+          "expires": JSON(JavaScript.now() + PairingStore.dmPreviewGrantLifetime),
+          "codeHash": .string(codeHash),
         ])
     }
     return issued
@@ -234,7 +244,9 @@ extension PairingClient {
   ) async throws -> String? {
     let code = "tpc_\(try random())"
     let issued = try await issue([
-      "recipient": .string(recipient), "managementHash": .string(managementHash), "eventTypes": JSON(types),
+      "recipient": .string(recipient),
+      "managementHash": .string(managementHash),
+      "eventTypes": JSON(types),
       "hash": .string(try await sha256Hex(code)),
       "proofKey": .string(try await sha256Hex("tweetbox-pairing-proof-key-v1\n\(code)")),
       "expires": JSON(JavaScript.now() + 10 * 60_000),

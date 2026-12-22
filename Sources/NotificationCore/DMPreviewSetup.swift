@@ -66,7 +66,8 @@ struct DMPreviewSetup {
     let started = try await store.startDMPreview(
       state,
       [
-        "verifier": .string(verifier), "browserHash": .string(try await sha256Hex(browser)),
+        "verifier": .string(verifier),
+        "browserHash": .string(try await sha256Hex(browser)),
         "redirectURI": .string(redirectURI),
       ])
     guard started else { return Self.reply(410) }
@@ -157,9 +158,13 @@ struct DMPreviewSetup {
     }
     let state = "dmp_\(try random())"
     let created = try await store.beginDMPreview([
-      "state": .string(state), "kind": "prepared", "routeID": .string(pending.routeID),
-      "managementHash": .string(pending.managementHash), "recipient": .string(recipient),
-      "requestID": .string(pending.requestID), "appState": .string(pending.appState),
+      "state": .string(state),
+      "kind": "prepared",
+      "routeID": .string(pending.routeID),
+      "managementHash": .string(pending.managementHash),
+      "recipient": .string(recipient),
+      "requestID": .string(pending.requestID),
+      "appState": .string(pending.appState),
       "expires": JSON(JavaScript.now() + 600_000),
     ])
     guard created else { return Self.reply(429) }

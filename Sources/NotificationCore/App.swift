@@ -186,7 +186,10 @@ enum Webhooks {
       Log.text(
         .log,
         [
-          "event": "x_webhook_validation_rejected", "stage": .string(stage), "fields": JSON(fields), "shape": shape,
+          "event": "x_webhook_validation_rejected",
+          "stage": .string(stage),
+          "fields": JSON(fields),
+          "shape": shape,
         ])
       return .problem(422, "Unprocessable Content")
     case .dropped: return .json(["counts": ["dropped": 1]])

@@ -111,3 +111,4 @@ pnpm build       # wrangler deploy --dry-run only
 - Commit `src/generated/` with every change to `Sources/`, `Package.swift`, `Package.resolved`, or `scripts/build-wasm.sh`. Take the files from the `wasm` job because macOS builds differ by a few bytes (see Development in the README). CI rebuilds them and rejects a mismatch.
 - `Int` is 32 bits in Wasm. Use `Int64` for times and IDs, and never convert an unchecked number from outside. A trap stops the whole isolate, not just the request.
 - Read text from JavaScript through JSON or bytes when a sender controls it. JavaScriptKit cuts strings at the first NUL (zunda-pixel/swift-cloudflare-workers#9).
+- Put each element of a multi-line array or dictionary literal on its own line.

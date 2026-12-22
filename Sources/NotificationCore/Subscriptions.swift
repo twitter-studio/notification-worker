@@ -178,7 +178,8 @@ package struct Subscriptions: Sendable {
         body: [
           "event_type": .string(spec.eventType),
           "filter": ["user_id": .string(recipient), "direction": spec.direction.map(JSON.string)],
-          "webhook_id": .string(attempt.webhookID), "tag": .string(tag),
+          "webhook_id": .string(attempt.webhookID),
+          "tag": .string(tag),
         ], deadline: attempt.deadline)
       let status = response?.status.code ?? 0
       if status == 200 || status == 201,
