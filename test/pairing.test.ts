@@ -547,3 +547,58 @@ describe("applyRouteChanges", () => {
     });
   });
 });
+
+// During an update, Workers and objects of the TypeScript and Swift versions call each other.
+test("the store answers calls from a Worker of the TypeScript version", async () => {
+  const stub = testEnv().PAIRING_ROUTES?.getByName("old-worker") as unknown as Record<
+    string,
+    (...values: unknown[]) => Promise<unknown>
+  >;
+  expect(await stub.list?.()).toEqual([]);
+  expect(await stub.saveWebhookID?.("123")).toBeUndefined();
+  expect(await stub.webhookID?.()).toBe("123");
+  expect(await stub.disconnect?.(crypto.randomUUID())).toBeUndefined();
+  expect(await stub.takeLogin?.("missing")).toEqual({});
+});
+
+test("the Worker calls the store the way the TypeScript version expects", async () => {
+  const calls: unknown[][] = [];
+  const object = {
+    async list(...values: unknown[]) {
+      calls.push(["list", ...values]);
+      return [];
+    },
+    async disconnect(...values: unknown[]) {
+      calls.push(["disconnect", ...values]);
+    },
+    async updateRoute(...values: unknown[]) {
+      calls.push(["updateRoute", ...values]);
+      return { kind: "missing" };
+    },
+  };
+  const env = {
+    ...testEnv({ PAIRING_ADMIN_TOKEN: admin }),
+    PAIRING_ROUTES: { getByName: () => object },
+  } as unknown as Env;
+  const routeID = crypto.randomUUID();
+  const post = (path: string, body: unknown, token = admin) =>
+    handle(
+      new Request(`https://worker.test/v1/pairing/${path}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      }),
+      env,
+      fakeRelay().deps,
+    );
+  expect(await (await post("routes", {})).json()).toEqual({ routes: [] });
+  expect((await post("revoke", { route_id: routeID })).status).toBe(204);
+  // A null management hash would match no route there.
+  expect(calls).toStrictEqual([["list"], ["disconnect", routeID, undefined]]);
+
+  // Null removes the key, and a missing field leaves the setting unchanged.
+  const removal = { route_id: routeID, dm_preview_key: null };
+  expect((await post("settings", removal, manager)).status).toBe(404);
+  const expected = ["updateRoute", routeID, await hash(manager), { dmPreviewKey: null }];
+  expect(calls[2]).toStrictEqual(expected);
+});

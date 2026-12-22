@@ -1,5 +1,6 @@
 import { DurableObject, env } from "cloudflare:workers";
 import { ConsoleStdout, File, OpenFile, WASI } from "@bjorn3/browser_wasi_shim";
+import { addMethods, callingMethods } from "./store-rpc";
 import { warmUp } from "./warm";
 
 type Transaction = (storage: DurableObjectStorage, body: () => unknown) => void;
@@ -94,12 +95,13 @@ export async function swiftWorker(module: WebAssembly.Module, instantiate: Insta
       return this.#handlers.alarm();
     }
   }
+  addMethods(PairingStore);
 
   return {
     handler: {
-      fetch: (request, env, context) => swift.fetch(request, env, context),
-      queue: (batch, env, context) => swift.queue(batch, env, context),
-      scheduled: (event, env, context) => swift.scheduled(event, env, context),
+      fetch: (request, env, context) => swift.fetch(request, callingMethods(env), context),
+      queue: (batch, env, context) => swift.queue(batch, callingMethods(env), context),
+      scheduled: (event, env, context) => swift.scheduled(event, callingMethods(env), context),
     } satisfies ExportedHandler<Env>,
     PairingStore,
   };

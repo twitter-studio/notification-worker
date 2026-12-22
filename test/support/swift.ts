@@ -305,8 +305,8 @@ export async function dmPreviewGrants(
 
 /** A namespace whose store has fixed routes. */
 export function fixedRoutes(routes: PairedRoute[]): NonNullable<Env["PAIRING_ROUTES"]> {
-  const fetch = async () => Response.json({ value: routes });
-  return { getByName: () => ({ fetch }) } as unknown as NonNullable<Env["PAIRING_ROUTES"]>;
+  const targets = async () => routes;
+  return { getByName: () => ({ targets }) } as unknown as NonNullable<Env["PAIRING_ROUTES"]>;
 }
 
 export async function hex(value: string): Promise<string> {
