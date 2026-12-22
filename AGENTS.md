@@ -110,5 +110,5 @@ pnpm build       # wrangler deploy --dry-run only
 - Do not add named exports to `src/index.ts`. They could expose additional Worker entry points. Test internals through `Sources/TestHarness` and `test/support/swift.ts`, which replace outbound calls. Never import `TestHarness` from `src/`.
 - Commit `src/generated/` with every change to `Sources/`, `Package.swift`, `Package.resolved`, or `scripts/build-wasm.sh`. Take the files from the `wasm` job because macOS builds differ by a few bytes (see Development in the README). CI rebuilds them and rejects a mismatch.
 - `Int` is 32 bits in Wasm. Use `Int64` for times and IDs, and never convert an unchecked number from outside. A trap stops the whole isolate, not just the request.
-- Read text from JavaScript through JSON or bytes when a sender controls it. JavaScriptKit cuts strings at the first NUL (zunda-pixel/swift-cloudflare-workers#9).
+- JavaScriptKit follows its `main` branch, and `Package.resolved` pins the commit. Do not go back to 0.65.0 or earlier, which cuts JavaScript strings at the first NUL and so hides the rest from validation (swiftwasm/JavaScriptKit#861). The owner asked for this, which takes precedence over the three-day rule above. Review its diff before you update the pin.
 - Put each element of a multi-line array or dictionary literal on its own line.

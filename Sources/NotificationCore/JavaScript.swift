@@ -71,14 +71,9 @@ package struct Query: Sendable {
   package let items: [(name: String, value: String)]
 
   package init(_ text: String) {
-    let entries = JSObject.global.Array.object!.from!(JSObject.global.URLSearchParams.function!.new(text))
-    // JavaScriptKit cuts strings at the first NUL, which would hide the rest from validation. JSON
-    // escapes it (zunda-pixel/swift-cloudflare-workers#9).
-    let json = JSObject.global.JSON.object!.stringify!(entries).string ?? "[]"
-    items = ((try? JSON.parse(json))?.array ?? []).compactMap { entry in
-      guard let pair = entry.array, pair.count == 2, let name = pair[0].string, let value = pair[1].string else {
-        return nil
-      }
+    let entries = JSObject.global.Array.object!.from!(JSObject.global.URLSearchParams.function!.new(text)).object!
+    items = (0..<Int(entries.length.number ?? 0)).compactMap { index in
+      guard let pair = entries[index].object, let name = pair[0].string, let value = pair[1].string else { return nil }
       return (name, value)
     }
   }

@@ -432,6 +432,8 @@ describe("/setup", () => {
     const env = setupEnv();
     const { authorize, cookie } = await startSetup(env, x);
     const state = authorize.searchParams.get("state") ?? "";
+    // Text after a NUL must count. Otherwise this would consume the login.
+    expect((await callback(env, x, `${state}\0x`, cookie)).status).toBe(404);
     const other = await callback(env, x, state, `__Host-tweetbox-setup=${"Z".repeat(43)}`);
     expect(other.status).toBe(400);
     expect(await other.text()).toContain("Start Again");

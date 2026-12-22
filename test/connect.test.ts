@@ -768,6 +768,7 @@ describe("connecting with an X login", () => {
     for (const query of [
       `${base}&extra=1&app_state=${appState}&app_state=${"T".repeat(43)}`,
       `${base}&extra=1&app_state=short`,
+      `${base}&extra=1&app_state=${appState}%00x`,
     ]) {
       const response = await open(query);
       expect(response.status).toBe(400);

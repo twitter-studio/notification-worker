@@ -14,7 +14,7 @@ let package = Package(
     .executable(name: "TestHarness", targets: ["TestHarness"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", from: "0.65.0"),
+    .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", branch: "main"),
     .package(url: "https://github.com/zunda-pixel/swift-cloudflare-workers.git", from: "0.7.0"),
     .package(url: "https://github.com/zunda-pixel/swift-webcrypto.git", from: "0.1.0"),
   ],
