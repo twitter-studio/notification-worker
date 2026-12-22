@@ -121,7 +121,7 @@ struct TestHarness: Worker {
             "recipient": .string(target.recipient),
             "routeID": .string(target.routeID),
             "config": ["endpoint": .string(target.config.endpoint), "token": .string(target.config.token)],
-            "eventTypes": JSON(target.types.map(\.rawValue)),
+            "eventTypes": JSON(target.types.map { $0.rawValue }),
             "dmPreviewKey": target.dmPreviewKey.map(JSON.string),
           ]
         })
@@ -150,7 +150,7 @@ final class TestPairingStore: DurableObject {
     if let grants = JSON.parse(utf8: request.body)?.object {
       store.dmPreviewGrants = grants.entries.map { ($0.key, $0.value) }
     }
-    return Response(JSON(store.dmPreviewGrants.map(\.key)).text)
+    return Response(JSON(store.dmPreviewGrants.map { $0.key }).text)
   }
 
   func alarm() async throws { try await store.alarm() }

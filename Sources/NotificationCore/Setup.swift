@@ -118,8 +118,8 @@ struct Setup {
 
   /// An explicit X_WEBHOOK_ID (`configured`) takes precedence for connections (see ConnectConfig).
   private func finish(_ login: JSON, isExpired: Bool, configured: String, _ deps: Deps) async throws -> Response {
-    func done(_ status: Int, _ message: SetupMessage, _ details: SetupDetails = SetupDetails()) -> Response {
-      page(status, message, details, cookies: [Self.clearBrowser])
+    func done(_ status: Int, _ message: SetupMessage, _ details: SetupDetails? = nil) -> Response {
+      page(status, message, details ?? SetupDetails(), cookies: [Self.clearBrowser])
     }
     if isExpired { return done(400, .expired) }
     let query = url.query
@@ -206,7 +206,7 @@ private struct WebhookAPI {
       ("UrlValidationFailed", .urlRejected),
       ("DuplicateUrlFailed", .duplicate),
     ]
-    return .failed(reasons.first { text.contains($0.0) }?.1 ?? .createFailed, others: webhooks)
+    return .failed(reasons.first { text.hasText($0.0) }?.1 ?? .createFailed, others: webhooks)
   }
 
   private func verify(_ id: String) async -> Prepared {
@@ -217,7 +217,7 @@ private struct WebhookAPI {
     }
     // Report verification failure only when confirmed. For 429, 5xx, or deletion after listing, the
     // outcome is unknown. Ask the user to retry from a fresh list.
-    return checked.json()?.text.contains("CrcValidationFailed") == true
+    return checked.json()?.text.hasText("CrcValidationFailed") == true
       ? .ready(id: id, isValid: false, isCreated: false) : .unavailable
   }
 }

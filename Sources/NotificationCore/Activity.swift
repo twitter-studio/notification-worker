@@ -172,7 +172,7 @@ private struct Check {
     value(json?.string.flatMap { isValid($0) ? $0 : nil }, path)
   }
 
-  mutating func id(_ json: JSON?, _ path: String) -> String? { string(json, path, where: \.isSnowflake) }
+  mutating func id(_ json: JSON?, _ path: String) -> String? { string(json, path, where: { $0.isSnowflake }) }
 
   mutating func list(_ json: JSON?, _ path: String, _ count: ClosedRange<Int>) -> [JSON]? {
     value(json?.array.flatMap { count.contains($0.count) ? $0 : nil }, path)

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 if [ -d "$HOME/.swiftly/bin" ]; then PATH="$HOME/.swiftly/bin:$PATH"; fi
 # Without it the package plugin only warns, and the output no longer matches the committed file.
 command -v wasm-opt >/dev/null || { echo "wasm-opt 134 (Binaryen) is required" >&2; exit 1; }
-sdk="${SWIFT_SDK:-swift-6.4.4-RELEASE_wasm}"
+sdk=swift-6.4.4-RELEASE_wasm-embedded
 
 build() {
   product=$1 destination=$2

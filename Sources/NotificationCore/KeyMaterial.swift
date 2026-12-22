@@ -214,7 +214,7 @@ final class KeyMaterialCollector: @unchecked Sendable {
     default: throw Self.issue("data:invalid_union", stage)
     }
     let records = rows.map { SigningRecord($0) }
-    let dropped = zip(rows, records).filter { $1 == nil }.map(\.0)
+    let dropped = zip(rows, records).filter { $1 == nil }.map { $0.0 }
     if !dropped.isEmpty { skip("\(stage.rawValue):invalid_record", dropped.count) }
     return (records.compactMap { $0 }, dropped)
   }
@@ -242,7 +242,7 @@ final class KeyMaterialCollector: @unchecked Sendable {
     }
     var fromParticipants: String?
     if let listed = row["participant_ids"] {
-      guard let ids = listed.strings, ids.count <= 2, ids.allSatisfy(\.isSnowflake) else { return nil }
+      guard let ids = listed.strings, ids.count <= 2, ids.allSatisfy({ $0.isSnowflake }) else { return nil }
       if !ids.isEmpty {
         let others = ids.filter { $0 != owner }
         guard others.count == 1 else { return nil }
@@ -323,7 +323,7 @@ final class KeyMaterialCollector: @unchecked Sendable {
     // Fail if a newer record is unreadable. Silently using an older key could direct PIN recovery to
     // outdated settings.
     let unreadable =
-      own.dropped + own.records.filter { $0.row["juicebox_config"] != nil && $0.recoveryConfig == nil }.map(\.row)
+      own.dropped + own.records.filter { $0.row["juicebox_config"] != nil && $0.recoveryConfig == nil }.map { $0.row }
     guard unreadable.allSatisfy({ SigningRecord.version($0).map { !isLarger($0, latest.version) } == true }) else {
       throw SetupFailure(stage: .ownKeys, detail: ["problem": "newer_key_unreadable"])
     }
@@ -389,7 +389,7 @@ final class KeyMaterialCollector: @unchecked Sendable {
     let listed = try Self.list(
       meta?["conversation_key_events"], "meta.conversation_key_events", limit: 100, stage)
     // The app accepts at most 16,384 bytes per record.
-    let events = listed.compactMap(\.string).filter { isPaddedBase64($0, limit: 16_384) }.prefix(4)
+    let events = listed.compactMap { $0.string }.filter { isPaddedBase64($0, limit: 16_384) }.prefix(4)
     guard !events.isEmpty else {
       skip(listed.isEmpty ? "no_key_change" : "invalid_key_change")
       return nil
