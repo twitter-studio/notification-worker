@@ -207,7 +207,7 @@ package struct RelayTarget: Sendable {
         let token = route["token"]?.string, let types = NotificationType.list(route["eventTypes"])
       else { continue }
       let sameRecipient = targets.filter { $0.recipient == recipient }
-      let accounts = Set(targets.map(\.recipient))
+      let accounts = Set(targets.map { $0.recipient })
       guard !targets.contains(where: { $0.routeID == routeID }), !sameRecipient.contains(where: { $0.config.token == token }),
         sameRecipient.count < 4, accounts.contains(recipient) || accounts.count < 8
       else { continue }

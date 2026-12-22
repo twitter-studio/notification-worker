@@ -6,6 +6,9 @@ let settings: [SwiftSetting] = [
   .enableUpcomingFeature("InternalImportsByDefault"),
 ]
 
+// Embedded Swift keeps the Unicode tables that strings need in a separate library.
+let linker: [LinkerSetting] = [.linkedLibrary("swiftUnicodeDataTables")]
+
 let package = Package(
   name: "notification-worker",
   platforms: [.macOS(.v15)],
@@ -15,8 +18,8 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", branch: "main"),
-    .package(url: "https://github.com/zunda-pixel/swift-cloudflare-workers.git", from: "0.7.0"),
-    .package(url: "https://github.com/zunda-pixel/swift-webcrypto.git", from: "0.1.0"),
+    .package(url: "https://github.com/zunda-pixel/swift-cloudflare-workers.git", from: "0.8.0"),
+    .package(url: "https://github.com/zunda-pixel/swift-webcrypto.git", from: "0.1.1"),
   ],
   targets: [
     .target(
@@ -34,7 +37,8 @@ let package = Package(
         .target(name: "NotificationCore"),
         .product(name: "CloudflareWorkers", package: "swift-cloudflare-workers"),
       ],
-      swiftSettings: settings),
+      swiftSettings: settings,
+      linkerSettings: linker),
     // Exposes internals to vitest. A separate product keeps these hooks out of the deployed Wasm.
     .executableTarget(
       name: "TestHarness",
@@ -42,6 +46,8 @@ let package = Package(
         .target(name: "NotificationCore"),
         .product(name: "CloudflareWorkers", package: "swift-cloudflare-workers"),
         .product(name: "JavaScriptKit", package: "JavaScriptKit"),
-      ], swiftSettings: settings),
+      ],
+      swiftSettings: settings,
+      linkerSettings: linker),
   ]
 )

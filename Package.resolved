@@ -1,5 +1,5 @@
 {
-  "originHash" : "0815d09995044b0e6dcc395c2a81f1862e092463d6113b519ef38ab7bfc2efbe",
+  "originHash" : "7f4db1a983775c8eb6b883186d02c9de07c470a36104786523b405c9b2f83b22",
   "pins" : [
     {
       "identity" : "javascriptkit",
@@ -7,7 +7,7 @@
       "location" : "https://github.com/swiftwasm/JavaScriptKit.git",
       "state" : {
         "branch" : "main",
-        "revision" : "b04c516431401fc46001a450d6efb794de2cd20b"
+        "revision" : "265a321aa94477a1c19ed5c93756da58e07a860a"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/zunda-pixel/swift-cloudflare-workers.git",
       "state" : {
-        "revision" : "82d64d8dbb1327a42f29400dba87ae1b9dcbd481",
-        "version" : "0.7.0"
+        "revision" : "a864b3c5b5d17e8ea58fecab5d44dcd1c33c19b3",
+        "version" : "0.8.0"
       }
     },
     {
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/zunda-pixel/swift-webcrypto.git",
       "state" : {
-        "revision" : "ba9bf90f18d37e037b55276e4b6fd21b0ef1d875",
-        "version" : "0.1.0"
+        "revision" : "c381ca1d6c5af2dbb0376bde0d1e2ffe6a10ca4a",
+        "version" : "0.1.1"
       }
     }
   ],

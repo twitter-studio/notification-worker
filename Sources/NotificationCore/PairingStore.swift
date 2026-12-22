@@ -329,7 +329,7 @@ package final class PairingStore: DurableObject {
       guard let index = state.route(routeID, managementHash), Self.hasMetadata(state.routes[index]) else {
         return ["kind": "missing"]
       }
-      let others = state.routes.enumerated().filter { $0.offset != index }.map(\.element)
+      let others = state.routes.enumerated().filter { $0.offset != index }.map { $0.element }
       switch RouteChange(state.routes[index], others: others, changes, now: JavaScript.now()) {
       case .conflict: return ["kind": "conflict"]
       case .limited: return ["kind": "limited"]

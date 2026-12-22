@@ -78,7 +78,7 @@ package struct Query: Sendable {
     }
   }
 
-  package func all(_ name: String) -> [String] { items.filter { $0.name == name }.map(\.value) }
+  package func all(_ name: String) -> [String] { items.filter { $0.name == name }.map { $0.value } }
   package func first(_ name: String) -> String? { items.first { $0.name == name }?.value }
 }
 

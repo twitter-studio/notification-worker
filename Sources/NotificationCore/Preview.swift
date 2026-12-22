@@ -84,7 +84,7 @@ struct Actor: Sendable {
     guard let profile = profiles.first(where: { $0.username != nil }) else { return }
     username = profile.username
     // If any record for the same user indicates withholding, omit the display name and avatar.
-    guard !profiles.contains(where: \.withheld) else { return }
+    guard !profiles.contains(where: { $0.withheld }) else { return }
     name = profile.name
     image = profile.image
   }
@@ -125,13 +125,13 @@ func followerFields(_ source: JSON, users: [JSON], previewEnabled: Bool) -> JSON
   guard let source = Profile(source) else { return [:] }
   guard previewEnabled else { return ["follower_username": source.username.map(JSON.string)] }
   let profiles = [source] + users.compactMap { Profile($0) }.filter { $0.id == source.id }
-  guard let username = profiles.lazy.compactMap(\.username).first else { return [:] }
-  guard !profiles.contains(where: \.withheld) else { return ["follower_username": .string(username)] }
+  guard let username = profiles.lazy.compactMap({ $0.username }).first else { return [:] }
+  guard !profiles.contains(where: { $0.withheld }) else { return ["follower_username": .string(username)] }
   let same = profiles.filter { $0.username?.lowercased() == username.lowercased() }
   return [
     "follower_username": .string(username),
-    "follower_name": same.lazy.compactMap(\.name).first.map(JSON.string),
-    "follower_image": same.lazy.compactMap(\.image).first.map(JSON.string),
+    "follower_name": same.lazy.compactMap { $0.name }.first.map(JSON.string),
+    "follower_image": same.lazy.compactMap { $0.image }.first.map(JSON.string),
   ]
 }
 
@@ -223,14 +223,12 @@ struct PreviewLookup: Sendable {
 }
 
 /// The library logs uncaught errors in full. Keeps only the name so the log cannot carry external text.
-struct UncaughtError: Error, CustomStringConvertible {
-  let description: String
-
+enum UncaughtError {
   static func hidingDetails<Value>(_ body: () async throws -> Value) async throws -> Value {
     do {
       return try await body()
     } catch {
-      throw UncaughtError(description: errorName(error))
+      throw DescribedError(errorName(error))
     }
   }
 }

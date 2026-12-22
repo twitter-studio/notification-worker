@@ -24,7 +24,7 @@ package enum DMPreview {
   /// decrypting previews. When the name is dropped, the device shows the username in the title.
   private static func smaller(_ source: JSON) -> [(source: JSON, dropped: String)] {
     var source = source
-    var steps = [(source, "none")]
+    var steps: [(source: JSON, dropped: String)] = [(source, "none")]
     source["conversation_key_change_event"] = nil
     steps.append((source, "key_change"))
     source["sender"]?["profile_image_url"] = nil
@@ -40,7 +40,9 @@ package enum DMPreview {
     _ source: JSON, key: String, recipient: String, routeID: String, eventID: String, occurredAt: String
   ) async throws -> String? {
     var fitting: (plaintext: [UInt8], dropped: String)?
-    for (var candidate, dropped) in smaller(source) {
+    for step in smaller(source) {
+      var candidate = step.source
+      let dropped = step.dropped
       candidate["occurred_at"] = .string(occurredAt)
       let plaintext = Array(candidate.text.utf8)
       guard plaintext.count <= maximumPlaintext else { continue }

@@ -202,3 +202,12 @@ package enum FormEncoding {
     return "Basic \(Base64.encode(Array(credentials.joined(separator: ":").utf8)))"
   }
 }
+
+extension String {
+  /// Embedded Swift has no `contains` for strings.
+  func hasText(_ other: String) -> Bool {
+    let text = Array(utf8), part = Array(other.utf8)
+    guard text.count >= part.count else { return false }
+    return (0...(text.count - part.count)).contains { text[$0...].starts(with: part) }
+  }
+}

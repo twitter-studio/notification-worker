@@ -43,7 +43,7 @@ package struct XJob: Sendable {
     guard json.hasOnly(["relay_binding", "dm_preview_key_id", "event"]), let event = json["event"],
       event.hasOnly(Self.eventKeys), let binding = json["relay_binding"]?.string, binding.isToken(""),
       optional(json, "dm_preview_key_id", { $0.isToken("") }), event["event_id"]?.string?.isToken("x2_") == true,
-      let type = event["type"]?.string.flatMap(NotificationType.init), optional(event, "post_id", \.isSnowflake),
+      let type = event["type"]?.string.flatMap(NotificationType.init), optional(event, "post_id", { $0.isSnowflake }),
       let occurredAt = event["occurred_at"]?.string.flatMap({ DateTime.parse($0, allowsOffset: false) }),
       let routeID = event["route_id"]?.string, routeID.isUUID, Self.isPreview(event["preview"]),
       optional(event, "follower_username", isHandle), optional(event, "follower_name", { displayName(of: $0) == $0 }),

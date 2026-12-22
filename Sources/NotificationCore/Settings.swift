@@ -63,7 +63,7 @@ package enum NotificationType: String, CaseIterable, Sendable {
 }
 
 extension JSON {
-  init(_ types: [NotificationType]) { self.init(types.map(\.rawValue)) }
+  init(_ types: [NotificationType]) { self.init(types.map { $0.rawValue }) }
 }
 
 /// Configuration for X login and webhook registration at /setup.
@@ -76,7 +76,7 @@ struct SetupConfig: @unchecked Sendable {
   /// that cannot receive webhooks cannot answer X's CRC challenges and would incur subscription
   /// charges without receiving events.
   init?(_ settings: Settings) {
-    allowed = Set(settings.allowedAccounts.filter(\.isSnowflake))
+    allowed = Set(settings.allowedAccounts.filter { $0.isSnowflake })
     clientID = settings["X_OAUTH2_CLIENT_ID"] ?? ""
     clientSecret = settings["X_OAUTH2_CLIENT_SECRET"] ?? ""
     bearer = settings["X_APP_BEARER_TOKEN"] ?? ""

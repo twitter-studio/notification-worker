@@ -106,7 +106,7 @@ package struct Subscriptions: Sendable {
   }
 
   private static func own(_ rows: [Subscription], _ workerID: String) -> [String] {
-    rows.filter { $0.tag?.after(tagPrefix(workerID)) != nil }.map(\.id)
+    rows.filter { $0.tag?.after(tagPrefix(workerID)) != nil }.map { $0.id }
   }
 
   package struct Attempt: Sendable {
@@ -195,7 +195,7 @@ package struct Subscriptions: Sendable {
       // conflict (409). Only claim this attempt's tag for rollback so another device's subscription
       // survives.
       if let again = await list(webhookID: attempt.webhookID, deadline: attempt.deadline) {
-        created += again.filter { $0.tag == tag && !created.contains($0.id) }.map(\.id)
+        created += again.filter { $0.tag == tag && !created.contains($0.id) }.map { $0.id }
         try await store.recordSubscriptions(recipient, Self.own(again, attempt.workerID))
         existing = again
         if again.contains(where: { $0.covers(spec) }) { continue }
@@ -276,7 +276,7 @@ package struct Subscriptions: Sendable {
     if deleted.count < tried.count {
       // After a failed deletion, only treat an absent ID as deleted if the unfiltered list includes at
       // least one known ID. Otherwise the bearer token may lack visibility, so keep the records.
-      let visible = Set((await list(deadline: deadline) ?? []).map(\.id))
+      let visible = Set((await list(deadline: deadline) ?? []).map { $0.id })
       if ids.contains(where: visible.contains) {
         gone = tried.filter { deleted.contains($0) || !visible.contains($0) }
       }

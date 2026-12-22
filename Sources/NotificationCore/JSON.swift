@@ -73,7 +73,7 @@ extension JSON {
   package var bool: Bool? { if case .bool(let value) = self { value } else { nil } }
   package var strings: [String]? {
     guard let array else { return nil }
-    let strings = array.compactMap(\.string)
+    let strings = array.compactMap { $0.string }
     return strings.count == array.count ? strings : nil
   }
 
