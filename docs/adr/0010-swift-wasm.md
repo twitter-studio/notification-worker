@@ -30,4 +30,4 @@ Building in the Deploy button would need a Swift toolchain in Workers Builds, wh
 - The compressed upload is about 2.1 MB. The Workers Free plan allows 3 MB.
 - A trap in Swift, such as an integer overflow, breaks every later request in that isolate until Cloudflare replaces it. A JavaScript exception affected one request.
 - CodeQL analyzes the TypeScript shim only.
-- CPU time in production is unmeasured. The Workers Free plan allows 10 ms per request.
+- The first request in an isolate starts the Swift program and uses 23 to 43 ms of CPU time on Cloudflare, sometimes more. TypeScript used 0 to 10 ms. The Workers Free plan allows 10 ms per request. The test account accepts a custom CPU limit, which suggests a paid plan, so behavior on the Free plan is unverified. Later requests mostly use 0 to 7 ms.
