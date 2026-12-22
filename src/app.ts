@@ -209,10 +209,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
         const sealsDmPreview =
           dmPreviewSource !== undefined &&
           targets.some(
-            (target) =>
-              target.eventTypes.includes(event.type) &&
-              target.dmPreviewKey !== undefined &&
-              target.routeID !== undefined,
+            (target) => target.eventTypes.includes(event.type) && target.dmPreviewKey !== undefined,
           );
         const bearer = env.X_PREVIEW_BEARER_TOKEN;
         const [eventID, preview, sender] = await Promise.all([
@@ -253,7 +250,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
             .map(async ({ config, routeID, dmPreviewKey }) => {
               const [relay_binding, dmPreview] = await Promise.all([
                 relayBinding(config, recipient, routeID),
-                dmSource !== undefined && dmPreviewKey !== undefined && routeID !== undefined
+                dmSource !== undefined && dmPreviewKey !== undefined
                   ? sealDmPreview({
                       source: dmSource,
                       key: dmPreviewKey,
@@ -270,7 +267,7 @@ async function handleXWebhook(request: Request, env: Env, deps: AppDeps): Promis
                   event_id: eventID,
                   ...(preview === undefined ? {} : { preview }),
                   ...(dmPreview === undefined ? {} : { dm_preview: dmPreview }),
-                  ...(routeID === undefined ? {} : { route_id: routeID }),
+                  route_id: routeID,
                 },
                 relay_binding,
                 ...(dmPreview === undefined || dmPreviewKey === undefined

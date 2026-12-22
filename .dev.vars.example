@@ -20,9 +20,7 @@ X_APP_BEARER_TOKEN=
 PAIRING_ADMIN_TOKEN=
 
 # Set these optional secrets only when needed. Never set them to empty strings.
-# RELAY_TOKEN: Relay credential for one manually configured destination. The app displays this tsr_
-# value only once.
-# X_RELAY_ROUTES: JSON mapping X accounts to destinations.
+# RELAY_TOKEN: Relay credential for mock notifications only.
 # MOCK_WEBHOOK_SECRET: Random signing key of at least 32 characters for mock webhooks. Required only
 # when ENABLE_MOCK_EVENTS is "true".
 #   The mock event instructions in the README write it to .dev.vars without displaying it.

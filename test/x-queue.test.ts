@@ -1,24 +1,29 @@
 import { describe, expect, it, vi } from "vitest";
-import { relayConfig } from "../src/config";
+import { relayEndpoint } from "../src/config";
 import { handleXQueue, relayBinding, XJobSchema, xEventID } from "../src/x-queue";
-import { fakeRelay, testEnv } from "./helpers";
+import { fakeRelay, type PairedRoute, pairedDevice, pairedEnv } from "./helpers";
 
 const event = {
   type: "mention",
   post_id: "2222222222222222222",
   occurred_at: new Date().toISOString(),
 } as const;
-const enabled = () => testEnv({ ENABLE_X_ACTIVITY: "true" });
+const route: PairedRoute = { ...pairedDevice, eventTypes: ["mention", "follow"] };
+const enabled = (overrides: Partial<Env> = {}) => pairedEnv([route], overrides);
 async function job() {
-  // vitest.config.ts sets X_USER_ID for a manual destination.
-  const recipient = enabled().X_USER_ID ?? "";
+  const { recipient, token, routeID } = route;
   return XJobSchema.parse({
     event: {
       ...event,
+      route_id: routeID,
       occurred_at: new Date().toISOString(),
       event_id: await xEventID(enabled().X_EVENT_ID_SECRET, recipient, event),
     },
-    relay_binding: await relayBinding(relayConfig(enabled()), recipient),
+    relay_binding: await relayBinding(
+      { endpoint: relayEndpoint(enabled().RELAY_URL), token },
+      recipient,
+      routeID,
+    ),
   });
 }
 function message(body: unknown, attempts = 1) {
@@ -26,10 +31,30 @@ function message(body: unknown, attempts = 1) {
 }
 
 describe("delivery from the persistent X event queue", () => {
+  it("delivers an existing v2 job without changing its route or event ID", async () => {
+    const route_id = "123e4567-e89b-42d3-a456-426614174000";
+    const queued = { ...event, event_id: `x2_${"A".repeat(43)}`, route_id };
+    // Fixed binding from the previous v2 format for pairedDevice at https://relay.test.
+    const item = message({
+      event: queued,
+      relay_binding: "TyBiBb9rN66X-wJlTYPFrMDvsc58b6uDn587l3wTEYw",
+    });
+    const relay = fakeRelay();
+    await handleXQueue([item], pairedEnv([{ ...route, routeID: route_id }]), relay.deps);
+    expect(relay.sent.map(({ body }) => body)).toEqual([queued]);
+    expect(item.ack).toHaveBeenCalledOnce();
+    expect(item.retry).not.toHaveBeenCalled();
+  });
   it("sends queued follow notifications with just the username if previews are disabled before delivery", async () => {
     const input = await job();
-    const { event_id, occurred_at } = input.event;
-    const follow = { type: "follow", event_id, occurred_at, follower_username: "example" };
+    const { event_id, occurred_at, route_id } = input.event;
+    const follow = {
+      type: "follow",
+      event_id,
+      occurred_at,
+      route_id,
+      follower_username: "example",
+    };
     const item = message({
       ...input,
       event: {
@@ -39,22 +64,14 @@ describe("delivery from the persistent X event queue", () => {
       },
     });
     const relay = fakeRelay();
-    await handleXQueue(
-      [item],
-      testEnv({
-        ENABLE_X_ACTIVITY: "true",
-        X_NOTIFICATION_TYPES: "follow",
-        ENABLE_X_NOTIFICATION_PREVIEW: "false",
-      }),
-      relay.deps,
-    );
+    await handleXQueue([item], enabled({ ENABLE_X_NOTIFICATION_PREVIEW: "false" }), relay.deps);
     expect(relay.sent.map(({ body }) => body)).toEqual([follow]);
     expect(item.ack).toHaveBeenCalledOnce();
   });
   it("allows follower profile data only on follow events with a valid username", async () => {
     const input = await job();
-    const { event_id, occurred_at } = input.event;
-    const follow = { type: "follow", event_id, occurred_at };
+    const { event_id, occurred_at, route_id } = input.event;
+    const follow = { type: "follow", event_id, occurred_at, route_id };
     const username = { follower_username: "example" };
     const name = { follower_name: "Display Name" };
     const image = { follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg" };
@@ -68,40 +85,38 @@ describe("delivery from the persistent X event queue", () => {
       expect(XJobSchema.safeParse({ ...input, event: invalid }).success).toBe(false);
     }
   });
-  it.each([1, 2])(
-    "drops the name and avatar, then the username, after %s legacy relay 422 responses",
-    async (count) => {
-      const input = await job();
-      const { event_id, occurred_at } = input.event;
-      const follow = { type: "follow", event_id, occurred_at };
-      const username = { ...follow, follower_username: "example" };
-      const profile = {
-        ...username,
-        follower_name: "Display Name",
-        follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg",
-      };
-      const relay = fakeRelay([
-        new Error("offline"),
-        new Error("offline"),
-        ...Array.from({ length: count }, () => new Response(null, { status: 422 })),
-      ]);
-      const item = message({ ...input, event: profile }, 6);
-      await handleXQueue(
-        [item],
-        testEnv({
-          ENABLE_X_ACTIVITY: "true",
-          X_NOTIFICATION_TYPES: "follow",
-          ENABLE_X_NOTIFICATION_PREVIEW: "true",
-        }),
-        relay.deps,
-      );
-      expect(relay.sent.map(({ body }) => body)).toEqual([
-        profile,
-        profile,
-        profile,
-        username,
-        ...(count === 2 ? [follow] : []),
-      ]);
+  it("stops after a 422 without dropping follower fields or retrying the job", async () => {
+    const input = await job();
+    const { event_id, occurred_at, route_id } = input.event;
+    const profile = {
+      type: "follow",
+      event_id,
+      occurred_at,
+      route_id,
+      follower_username: "example",
+      follower_name: "Display Name",
+      follower_image: "https://pbs.twimg.com/profile_images/1/example.jpg",
+    };
+    const relay = fakeRelay([new Response(null, { status: 422 })]);
+    const item = message({ ...input, event: profile });
+    await handleXQueue([item], enabled({ ENABLE_X_NOTIFICATION_PREVIEW: "true" }), relay.deps);
+    expect(relay.sent.map(({ body }) => body)).toEqual([profile]);
+    expect(item.ack).toHaveBeenCalledOnce();
+    expect(item.retry).not.toHaveBeenCalled();
+  });
+  it.each([401, 422])(
+    "keeps a terminal %i when discarding the response body fails",
+    async (status) => {
+      const response = new Response("invalid", { status });
+      const reader = response.body?.getReader();
+      const relay = fakeRelay([response]);
+      const item = message(await job());
+      try {
+        await handleXQueue([item], enabled(), relay.deps);
+      } finally {
+        reader?.releaseLock();
+      }
+      expect(relay.sent).toHaveLength(1);
       expect(item.ack).toHaveBeenCalledOnce();
       expect(item.retry).not.toHaveBeenCalled();
     },
@@ -157,7 +172,7 @@ describe("delivery from the persistent X event queue", () => {
           attention_count: 1,
         }),
       );
-      expect(JSON.stringify(errors.mock.calls)).not.toContain(enabled().RELAY_TOKEN);
+      expect(JSON.stringify(errors.mock.calls)).not.toContain(route.token);
     } finally {
       errors.mockRestore();
     }
@@ -184,6 +199,7 @@ describe("delivery from the persistent X event queue", () => {
   });
   it("skips disabled, invalid, stale, future, and reassigned jobs", async () => {
     const input = await job();
+    const newRoute = { ...route, routeID: crypto.randomUUID() };
     const old = {
       ...input,
       event: { ...input.event, occurred_at: new Date(Date.now() - 86400001).toISOString() },
@@ -196,16 +212,24 @@ describe("delivery from the persistent X event queue", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       for (const [body, environment, reason] of [
-        [input, testEnv({ ENABLE_X_ACTIVITY: "false" }), "inactive_invalid_or_expired"],
+        [input, enabled({ ENABLE_X_ACTIVITY: "false" }), "inactive_invalid_or_expired"],
         [{ ...input, extra: "private" }, enabled(), "inactive_invalid_or_expired"],
+        [
+          { ...input, event: { ...input.event, route_id: undefined } },
+          enabled(),
+          "inactive_invalid_or_expired",
+        ],
         [old, enabled(), "inactive_invalid_or_expired"],
         [future, enabled(), "inactive_invalid_or_expired"],
+        [input, pairedEnv([{ ...route, token: `tsr_${"B".repeat(43)}` }]), "relay_changed"],
+        [input, pairedEnv([{ ...route, recipient: "999" }]), "relay_changed"],
+        [input, pairedEnv([newRoute]), "relay_changed"],
         [
-          input,
-          testEnv({ ENABLE_X_ACTIVITY: "true", RELAY_TOKEN: `tsr_${"B".repeat(43)}` }),
+          { ...input, event: { ...input.event, route_id: newRoute.routeID } },
+          pairedEnv([newRoute]),
           "relay_changed",
         ],
-        [input, testEnv({ ENABLE_X_ACTIVITY: "true", X_USER_ID: "999" }), "relay_changed"],
+        [input, enabled({ RELAY_URL: "https://other.test" }), "relay_changed"],
       ] as const) {
         errors.mockClear();
         const item = message(body);
@@ -255,11 +279,7 @@ describe("delivery from the persistent X event queue", () => {
     const item = message(await job());
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await handleXQueue(
-        [item],
-        testEnv({ ENABLE_X_ACTIVITY: "true", RELAY_URL: "private-canary" }),
-        relay.deps,
-      );
+      await handleXQueue([item], enabled({ RELAY_URL: "private-canary" }), relay.deps);
       expect(item.retry).toHaveBeenCalledWith({ delaySeconds: 60 });
       expect(JSON.stringify(errors.mock.calls)).not.toContain("private-canary");
       expect(relay.sent).toEqual([]);

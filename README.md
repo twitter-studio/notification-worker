@@ -30,14 +30,11 @@ Deploy this Worker template to your own Cloudflare account. The Worker normalize
 
 ### Use the Deploy to Cloudflare button
 
-**This template is for Tweetbox only. The old Tweetbot app cannot connect.**
-
-- **First deployment** — [Register your device for notifications](ops/production-setup.md#1-register-for-notifications-in-the-app) in Tweetbox, then follow the steps below to deploy the Worker with the button.
-- **Updating a Tweetbot Worker** — [Check the old connections and subscriptions](ops/production-setup.md#before-updating-a-tweetbot-worker) first. Wait until every account on every device has disconnected, all X subscriptions created by the old Worker have been deleted, and the queue is empty.
+[Register your device for notifications](ops/production-setup.md#1-register-for-notifications-in-the-app) in Tweetbox before deploying a new Worker. For updates, use the existing Tweetbox Worker's deployment configuration and preserve its Durable Object, queue, and settings. Before replacing an incompatible Worker, [disconnect its devices](ops/production-setup.md#disconnect-or-stop-notifications), verify removal of its subscriptions, and drain its queue.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/twitter-studio/notification-worker)
 
-The button copies this repository to your GitHub account. Cloudflare creates and deploys the Worker, queue, and Durable Object according to `wrangler.jsonc` (step 5 of [ADR-0008](https://github.com/twitter-studio/notification-docs/blob/main/docs/adr/0008-app-driven-notification-setup.md)). To receive X notifications through Tweetbox, follow these steps.
+The button copies this repository to your GitHub account. Cloudflare creates and deploys the Worker, queue, Durable Object, rate limiting binding, and Cron Triggers from `wrangler.jsonc`.
 
 1. Prepare your X developer app. Have the OAuth 2.0 client ID and client secret and the app-only bearer token ready.
 2. Generate `PAIRING_ADMIN_TOKEN`. Set this admin token only on the Worker. Keep it out of Tweetbox. Save it in a password manager or similar secure store for the CLI that lists and disconnects devices. On macOS, you can copy the token to the clipboard without printing or logging it.
@@ -60,15 +57,9 @@ The button copies this repository to your GitHub account. Cloudflare creates and
 
 The button workflow sets `ENABLE_X_ACTIVITY` to `true` from the start so you can use `/setup`. This is an exception to the instructions in [Before enabling XAA](#before-enabling-xaa). The Worker creates no X subscriptions until you have configured the webhook via `/setup` and connected from Tweetbox.
 
-We verified the following when deploying a test Worker with this button on 2026-11-09.
-
-- Cloudflare created the queue (both producer and consumer), Durable Object, rate limiting binding, and Cron Triggers as configured. Workers Builds installed the dependencies and built the project. We specified Node 26 in `.node-version`. We did not inspect the build logs or record the account's Workers plan.
-- The deployment form rejected empty values for every variable and secret it displayed. For this reason, the button configuration omits optional values.
-- The form wrote variables as literal strings (e.g. `"true"`) into `wrangler.jsonc` in the copied repository. It did not write secret values. After the copy, that file is the source of truth for variables. According to the Wrangler documentation, unless you set `keep_vars`, the next deployment overwrites dashboard variable changes with values from `wrangler.jsonc`. We did not test this.
-- We signed in to X through `/setup` and retrieved the webhook list. The developer app was at its webhook limit, so registration failed and the limit page listed other webhook URLs and IDs. We have yet to verify successful registration of a new webhook and X's CRC check in this test.
-
 Keep these points in mind when deploying.
 
+- Keep variables in your private copy of `wrangler.jsonc`. A deployment can overwrite changes made only in the dashboard unless you set `keep_vars`.
 - To target a branch in the button URL, use a branch name without slashes. In `tree/feat/x`, the button cannot distinguish a branch named `feat/x` from a branch and a directory.
 - Dependabot also runs in the copy. A push or merge to `main` in the copied repository redeploys the Worker.
 - If the deployment form says “GitHub authorization has expired”, [reinstall the Cloudflare Workers and Pages app on GitHub](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/).
@@ -77,11 +68,15 @@ Keep these points in mind when deploying.
 
 ### Deploy manually
 
-If you followed older instructions and created a local, Git-ignored `wrangler.jsonc`, rename it to `wrangler.local.jsonc` **before pulling this version**. The repository now tracks `wrangler.jsonc` for the button. Pulling it can silently overwrite your local file. Pass `--config wrangler.local.jsonc` to subsequent `wrangler` commands.
+Copy `wrangler.jsonc` to the Git-ignored `wrangler.local.jsonc` for your local deployment settings. Pass `--config wrangler.local.jsonc` to Wrangler commands. Keep secrets out of both files.
 
 For production notifications in Tweetbox, start with [initial setup](ops/production-setup.md). See the [operations guide](ops/setup.md) for key rotation and shutdown. `wrangler.example.jsonc` supports type generation, tests, and builds. It lacks the Durable Object for device pairing, so do not deploy an app-connected Worker with it.
 
 ## Test with mock events
+
+Run `pnpm install --frozen-lockfile` with the Node.js and pnpm versions in `mise.toml`. Mock delivery uses its own `RELAY_TOKEN` secret on the Worker. Configure it with a valid test relay credential through a protected secret input. Mock requests can send real notifications to the associated device. This setting has no effect on X delivery.
+
+Each event in the signed body requires a `route_id` UUID for the account on that device. Use the destination ID from the [connection list](ops/production-setup.md#disconnect-or-stop-notifications) or your local test fixture. A missing or invalid UUID causes the Worker to reject the whole request with HTTP 422 before forwarding any events.
 
 Keep the key only in your uncommitted `.dev.vars` file. Do not print it or include it on a command line, even as `MOCK_WEBHOOK_SECRET=… node …`. Your shell history could retain it.
 
@@ -98,13 +93,13 @@ Keep the key only in your uncommitted `.dev.vars` file. Do not print it or inclu
    ```
 
 3. Set `ENABLE_MOCK_EVENTS` to `"true"` in `wrangler.local.jsonc` and redeploy.
-4. Send a mock event. The script reads the key from `.dev.vars`.
+4. Send a mock event to the HTTPS origin of your own Worker. Use its lowercase hostname without credentials, a port, a path, a query or a fragment. The script reads the key from `.dev.vars` and refuses redirects.
 
    ```sh
-   node --env-file=.dev.vars scripts/send-mock-event.mjs https://<worker-domain> mention
+   node --env-file=.dev.vars scripts/send-mock-event.mjs https://<worker-domain> <route-id> mention
    ```
 
-   Expect `200 {"counts":{"accepted":1}}`. A registered and verified device should receive the notification.
+   Expect `Mock event accepted.` when the Worker reports one acceptance. The script exits with an error otherwise and keeps response bodies private. A registered and verified device should receive the notification.
 5. After testing, set `ENABLE_MOCK_EVENTS` back to `"false"`, redeploy, and delete the secret.
 
    ```sh
@@ -115,15 +110,15 @@ Keep the key only in your uncommitted `.dev.vars` file. Do not print it or inclu
 
 ## Before enabling XAA
 
-[ADR-0002](docs/adr/0002-x-activity-webhook.md) covers signature verification, account checks, retries, and discard rules. The owner resolved LEGAL-001. Obtain separate approval for live API access, billable operations, and deployment. See [QA-002](docs/verification/2026-11-05-qa002.md) for live connection results and [USER-003](docs/verification/2026-11-05-user-setup-cli.md) for connection and shutdown tests with the former helper CLI.
+[ADR-0002](docs/adr/0002-x-activity-webhook.md) covers signature verification, account checks, retries, and discard rules. Obtain separate approval for live API access, billable operations, and deployment.
 
 Prepare the following before enabling the integration.
 
 - Store the OAuth 2.0 client secret from your own X developer app in `X_OAUTH2_CLIENT_SECRET` on your Worker. An API bearer token or user access token cannot substitute for it.
 - Store an independent random value of at least 32 characters in `X_EVENT_ID_SECRET`. Never reuse the signing secret. Keep the event ID secret stable during normal signing key rotation. Keep it out of command arguments, chat, and logs.
-- Allow X accounts through `ALLOWED_X_USER_IDS` and connect devices from Tweetbox. The app sends relay credentials, destination IDs, and DM preview keys to the Worker. No one needs to enter destination JSON or pairing codes manually.
+- Allow X accounts through `ALLOWED_X_USER_IDS` and connect devices from Tweetbox. The app sends relay credentials, destination IDs, and DM preview keys to the Worker. Only Tweetbox sign-in can add destinations. The admin token lets you list and revoke connections.
 - Create one queue named `notification-x-events` in your account with one-day retention. Match the producer and consumer queue names in the example configuration. If you only use the existing mock events, you can remove `queues` from your configuration.
-- Specify the accounts, app, spending limit, queue monitoring, deletion steps, and authorization revocation process. Get approval before deploying or subscribing. The owner decided against contacting X for clarification.
+- Specify the accounts, app, spending limit, queue monitoring, deletion steps, and authorization revocation process. Get approval before deploying or subscribing.
 - Set `ENABLE_X_NOTIFICATION_PREVIEW=true` to display the @username and post excerpt available from X for mentions, direct replies, quote tweets, retweets, and likes, regardless of account visibility. The Worker also sends the author's display name and avatar URL to the relay. The app's notification extension uses Communication Notifications to identify the sender (relay ADR-0009). Likes and retweets use the original tweet's text. If the webhook lacks required details, the Worker uses X User Lookup only when `X_PREVIEW_BEARER_TOKEN` is set. To also look up the original post, set `ENABLE_X_POST_PREVIEW_LOOKUP=true`. X may charge for lookups. The notification uses generic text if the Worker cannot verify the content. Deploy a compatible relay API first. The [X Activity API specification](https://docs.x.com/x-api/activity/event-payloads#post-events) currently excludes post events from protected accounts.
 - Devices with DM text previews enabled also receive the sender's name, @username, and avatar URL. For regular DMs, the Worker uses the webhook's `users` data when available. For X Chat and regular DMs without that data, it performs one lookup per sender if the same preview setting and `X_PREVIEW_BEARER_TOKEN` are present. These results go only into the payload encrypted with the device's key. The relay API never receives them in plaintext. The recipient already knows their DM correspondent, so protected accounts are included. To fit the APNs limit, the Worker drops the key change information, avatar URL, name, and sender, in that order. If a conversation key changes after setup, notifications use generic text until you configure previews again ([#73](https://github.com/twitter-studio/notification-worker/issues/73), [#77](https://github.com/twitter-studio/notification-worker/issues/77)).
 - Follow notifications display the follower's @username regardless of account visibility. With `ENABLE_X_NOTIFICATION_PREVIEW=true`, the Worker also sends the display name and profile image URL available from the [follow event](https://docs.x.com/x-api/activity/event-payloads#follow-events) to the relay. Visibility restrictions limit this to the @username. The Worker makes no additional X requests for follow notifications. See [Notification previews](ops/setup.md#notification-previews).
@@ -169,7 +164,7 @@ See [Monitor queue backlog and relay failures](ops/README.md). A cron job runs e
 
 ## Security and operations
 
-See [SECURITY.md](SECURITY.md) for reporting, [initial setup](ops/production-setup.md) for deployment, and the [operations guide](ops/setup.md) for key rotation, shutdown, and deletion. Administrators with access to the private [notification-docs repository](https://github.com/twitter-studio/notification-docs/blob/main/docs/operations/recovery.md) can consult the detailed incident response, rotation, and deletion procedures there. Access to this public code alone does not authorize enrollment in the live service or production operation.
+See [SECURITY.md](SECURITY.md) for reporting, [initial setup](ops/production-setup.md) for deployment, and the [operations guide](ops/setup.md) for key rotation, shutdown, and deletion. Access to this public code alone does not authorize enrollment in the live service or production operation.
 
 ## Show message text in DM notifications
 
@@ -179,7 +174,7 @@ Tweetbox calls `GET /v1/pairing` to check the pairing protocol (`version` 4 or l
 
 ## Renew X authorization before expiry
 
-`/connect` requests `offline.access` alongside the read scopes needed for notifications. The user's Worker stores the refresh token in its Durable Object. It never sends the refresh token to the app, relay API, or logs. Access tokens are never persisted. Reauthorization includes scopes already in use by existing connections to preserve permissions for other devices.
+`/connect` requests `offline.access` alongside the read scopes needed for notifications. The user's Worker stores the refresh token in its Durable Object. It never sends the refresh token to the app, relay API, or logs. Access tokens are never persisted. The Worker renews authorization without recreating subscriptions. Reauthorization includes scopes already in use by existing connections to preserve permissions for other devices.
 
 A cron job checks for renewals every five minutes. Normally it refreshes authorization 90 minutes after issuance, or at 75% of the lifetime for shorter expirations. It replaces the refresh token with the new one in the response. Before refreshing an account, the Worker writes a five-minute marker to prevent duplicate attempts. A stale refresh response cannot overwrite a new grant saved by reconnection.
 
@@ -190,11 +185,11 @@ For transient failures, the Worker waits 5 to 30 minutes and retries on a subseq
 - A malformed success response
 - Insufficient scopes
 
-Other `invalid_request` errors are retried. On the next cron run, the Worker removes grants with no active destinations, unused codes, or sign-ins in progress. It also removes grants for accounts removed from the allowlist. It retains grants for accounts with manual destinations.
+Other `invalid_request` errors are retried. On the next cron run, the Worker removes grants with no active destinations, unused codes, or sign-ins in progress. It also removes grants for accounts removed from the allowlist.
 
 `/setup` and standalone DM preview setup neither request `offline.access` nor store long-lived tokens.
 
-When a connected device calls `POST /v1/pairing/settings` with its management key, the Worker returns `reauthorization_required: true` only for an account that needs it. Device connections and subscriptions remain in place. Once the Worker saves a grant from the account owner with the required scopes, the warning disappears on every device for that account the next time it fetches settings. Older versions lack this field.
+When a connected device calls `POST /v1/pairing/settings` with its management key, the Worker returns `reauthorization_required: true` only for an account that needs it. Device connections and subscriptions remain in place. Once the Worker saves a grant from the account owner with the required scopes, the warning disappears on every device for that account the next time it fetches settings.
 
 Monitor `x_oauth_refresh_failed`, `x_oauth_refresh_run_failed`, and `x_oauth_reauthorization_required`. On failure, the Worker records the HTTP `status` (`null` if there was no response) and a predefined `reason`. An `invalid_request` that explicitly indicates an invalid token maps to `invalid_request_token`. Unrecognized errors map to `http_error`. Logs omit tokens, user IDs, response bodies, and exception messages. A stopped cron job or expired authorization can interrupt delivery. Reauthorize if failures persist. A lost refresh response can leave X with a rotated token that the Worker never received. If a retry returns `invalid_grant`, reauthorize.
 

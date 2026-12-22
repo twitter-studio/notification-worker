@@ -3,8 +3,7 @@ import { discardBody } from "./body";
 import { NotificationTypes } from "./config";
 import { type ConnectConfig, connectConfig, setupConfig } from "./connect-config";
 import type { X_NOTIFICATION_TYPES } from "./normalize";
-import { issuePairingCode } from "./pairing";
-import { dmPreviewGrantLifetime, pairingStore } from "./pairing-store";
+import { dmPreviewGrantLifetime, type Login, pairingStore } from "./pairing-store";
 import type { RelayDeps } from "./relay";
 import { XUserID } from "./x-activity";
 import { ensureSubscriptions, readJSON, scopesFor } from "./x-subscriptions";
@@ -400,20 +399,45 @@ export async function identify(
   };
 }
 
+export async function issuePairingCode(
+  store: Store,
+  {
+    recipient,
+    managementHash,
+    eventTypes,
+  }: Pick<Login, "recipient" | "managementHash" | "eventTypes">,
+): Promise<string | undefined> {
+  const code = `tpc_${random()}`;
+  const [hash, proofKey] = await Promise.all([
+    hex(code),
+    hex(`tweetbox-pairing-proof-key-v1\n${code}`),
+  ]);
+  const issued = await store.issue({
+    recipient,
+    managementHash,
+    eventTypes,
+    hash,
+    proofKey,
+    expires: Date.now() + 10 * 60_000,
+  });
+  return issued ? code : undefined;
+}
+
 async function connect(
   code: string,
   state: string,
-  login: NonNullable<Awaited<ReturnType<Store["takeLogin"]>>["login"]>,
+  login: Login,
   config: ConnectConfig,
   store: Store,
   deps: RelayDeps,
   fail: (error: string) => Response,
 ): Promise<Response> {
+  if (!login.oauthScopes?.length) return fail("expired");
   const identified = await identify(
     code,
     login.redirectURI,
     login.verifier,
-    login.oauthScopes ?? scopesFor(login.eventTypes),
+    login.oauthScopes,
     config,
     deps,
   );
@@ -451,12 +475,7 @@ async function connect(
     }))
   )
     return fail("subscription_failed");
-  // Bind the code to the initiating app's management key and initialize the route with the selected
-  // event types.
-  const issued = await issuePairingCode(store, login.recipient, {
-    managementHash: login.managementHash,
-    eventTypes: login.eventTypes,
-  });
+  const issued = await issuePairingCode(store, login);
   if (!issued) return fail("busy");
   // If the user requested DM previews and the grant includes all required scopes, briefly retain
   // the read token for setup. Pairing has already succeeded if storage fails, so the app can fall
@@ -468,8 +487,8 @@ async function connect(
         accessToken,
         userID,
         expires: Date.now() + dmPreviewGrantLifetime,
-        codeHash: await hex(issued.code),
+        codeHash: await hex(issued),
       })
       .catch(() => undefined);
-  return toApp({ state: login.appState, code: issued.code });
+  return toApp({ state: login.appState, code: issued });
 }

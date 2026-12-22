@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { handle } from "../src/app";
-import { sourceKey } from "../src/connect";
+import { issuePairingCode, sourceKey } from "../src/connect";
 import { deliveryTargets, pairingStore } from "../src/pairing-store";
 import {
   cleanupWorkerSubscriptions,
@@ -322,6 +322,7 @@ test("matches Tweetbox NotificationTransportTests for the same pairing code and 
     proofKey: await toHex(`tweetbox-pairing-proof-key-v1\n${code}`),
     expires: Date.now() + 60_000,
     managementHash,
+    eventTypes: ["mention"],
   });
   const response = await handle(
     new Request("https://worker.example/v1/pairing/challenge", {
@@ -426,10 +427,6 @@ describe("connecting with an X login", () => {
     expect(paired.status).toBe(204);
     const target = (await deliveryTargets(env)).find((item) => item.routeID === paired.route_id);
     expect(target?.eventTypes).toEqual(["mention", "reply", "like"]);
-    // The owner's list identifies the route as paired through X login.
-    expect((await store(env).list()).find((route) => route.route_id === paired.route_id)).toEqual(
-      expect.objectContaining({ x_login: true, connected_at: expect.any(String) }),
-    );
 
     // Disconnecting removes only subscriptions created by the Worker, preserving the owner's
     // subscriptions.
@@ -499,6 +496,24 @@ describe("connecting with an X login", () => {
     ).toEqual({ state: appState, error: "unavailable" });
   });
 
+  test("requires the scopes saved at login before exchanging the authorization code", async () => {
+    const user = "1231231231231231231";
+    const env = connectEnv(user);
+    const x = fakeX({ me: user });
+    const login = await startLogin(env, x, user, "mention", `tpm_${"E".repeat(43)}`);
+    await runInDurableObject(store(env), (_instance, state) => {
+      const logins = state.storage.kv.get<Record<string, unknown>[]>("logins");
+      if (!logins?.[0]) throw new Error("Missing login");
+      delete logins[0].oauthScopes;
+      state.storage.kv.put("logins", logins);
+    });
+    expect(
+      appRedirect(await callback(env, x, `code=x-code&state=${login.state}`, login.cookie)),
+    ).toEqual({ state: appState, error: "expired" });
+    expect(x.calls).toHaveLength(0);
+    expect(await stored(env, "logins")).toEqual([]);
+  });
+
   test("returns an expired login to the app without calling X", async () => {
     const user = "1212121212121212121";
     const env = connectEnv(user);
@@ -553,7 +568,7 @@ describe("connecting with an X login", () => {
     }
   });
 
-  test("keeps subscriptions while a manual route uses the account, and cleans up leftovers later", async () => {
+  test("protects subscriptions until disconnect and retries failed deletions with backoff", async () => {
     const user = "1313131313131313131";
     const manager = `tpm_${"G".repeat(43)}`;
     const env = connectEnv(user);
@@ -568,31 +583,22 @@ describe("connecting with an X login", () => {
 
     const paired = await pairWithCode(env, x.deps, user, back.code ?? "", manager);
     expect(paired.status).toBe(204);
-    // A manual destination for the same account protects subscriptions even after the last route is
-    // removed.
-    const withManual = testEnv({
-      ...env,
-      X_RELAY_ROUTES: JSON.stringify({
-        [user]: [{ relay_token: `tsr_${"M".repeat(43)}`, route_id: crypto.randomUUID() }],
-      }),
-    });
+    await cleanupWorkerSubscriptions(env, store(env), x.deps);
+    expect(x.rows.size).toBe(1);
+
+    const failing = fakeX({ me: user, failDelete: true });
+    for (const [id, row] of x.rows) failing.rows.set(id, row);
     const removed = await handle(
       new Request("https://worker.test/v1/pairing/disconnect", {
         method: "POST",
         headers: { Authorization: `Bearer ${manager}` },
         body: JSON.stringify({ route_id: paired.route_id }),
       }),
-      withManual,
-      x.deps,
+      env,
+      failing.deps,
     );
     expect(removed.status).toBe(204);
-    expect(x.rows.size).toBe(1);
-
-    // When the manual destination is gone, scheduled cleanup runs. Keep failed deletions on record
-    // and increase the retry interval.
-    const failing = fakeX({ me: user, failDelete: true });
-    for (const [id, row] of x.rows) failing.rows.set(id, row);
-    await cleanupWorkerSubscriptions(env, store(env), failing.deps);
+    expect(failing.calls.some((call) => call.method === "DELETE")).toBe(true);
     expect(await recorded(env, user)).toEqual(["1"]);
     expect(await store(env).cleanupCandidates()).not.toContain(user);
     await cleanupWorkerSubscriptions(env, store(env), x.deps);
@@ -712,29 +718,23 @@ describe("connecting with an X login", () => {
     expect(x.calls).toHaveLength(0);
   });
 
-  test("lists how and when each route was last connected, also after connecting it again", async () => {
+  test("updates the listed connection time and selected types on reconnection", async () => {
     const user = "2323232323232323232";
     const manager = `tpm_${"V".repeat(43)}`;
     const env = connectEnv(user);
     const x = fakeX({ me: user });
-    const issued = await handle(
-      new Request("https://worker.test/v1/pairing/codes", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${admin}` },
-        body: JSON.stringify({ x_user_id: user }),
-      }),
-      env,
-      x.deps,
+    const first = await startLogin(env, x, user, "reply", manager);
+    const initial = appRedirect(
+      await callback(env, x, `code=x-code&state=${first.state}`, first.cookie),
     );
-    const { code } = (await issued.json()) as { code: string };
-    const paired = await pairWithCode(env, x.deps, user, code, manager);
+    const paired = await pairWithCode(env, x.deps, user, initial.code ?? "", manager);
     expect(paired.status).toBe(204);
-    const [byCode] = await store(env).list();
-    expect(byCode).toEqual(
-      expect.objectContaining({ x_login: false, connected_at: expect.any(String) }),
-    );
+    const [before] = await store(env).list();
+    expect(before).toMatchObject({
+      connected_at: expect.any(String),
+      event_types: ["reply"],
+    });
 
-    // Reconnecting the device through X updates the pairing method and timestamp.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const login = await startLogin(env, x, user, "mention", manager);
     const back = appRedirect(
@@ -743,28 +743,12 @@ describe("connecting with an X login", () => {
     expect(
       (await pairWithCode(env, x.deps, user, back.code ?? "", manager, paired.route_id)).status,
     ).toBe(204);
-    const [byLogin, ...others] = await store(env).list();
+    const [after, ...others] = await store(env).list();
     expect(others).toEqual([]);
-    expect(byLogin?.x_login).toBe(true);
-    expect(Date.parse(byLogin?.connected_at ?? "")).toBeGreaterThan(
-      Date.parse(byCode?.connected_at ?? ""),
+    expect(after).toMatchObject({ route_id: paired.route_id, event_types: ["mention"] });
+    expect(Date.parse(after?.connected_at ?? "")).toBeGreaterThan(
+      Date.parse(before?.connected_at ?? ""),
     );
-
-    // Routes predating these records report both fields as unknown (null).
-    const stub = env.PAIRING_ROUTES?.getByName("routes");
-    if (!stub) throw new Error("Missing store");
-    await runInDurableObject(stub, (_instance, state) => {
-      const pairing = state.storage.kv.get<{ routes: Record<string, unknown>[] }>("pairing");
-      if (!pairing) throw new Error("Missing pairing");
-      for (const route of pairing.routes) {
-        delete route.connectedAt;
-        delete route.viaLogin;
-      }
-      state.storage.kv.put("pairing", pairing);
-    });
-    expect(await store(env).list()).toEqual([
-      expect.objectContaining({ x_login: null, connected_at: null }),
-    ]);
   });
 
   test("returns a refused start to the app only when the request names exactly one app state", async () => {
@@ -1042,23 +1026,23 @@ describe("keeping Worker subscriptions in step with connections", () => {
     expect(await unsure(env, user)).toBe(false);
   });
 
-  test("does not spend cleanup turns on accounts that a manual route uses", async () => {
-    const manualUser = "2727272727272727272";
+  test("does not spend cleanup turns on accounts with a pending pairing code", async () => {
+    const active = "2727272727272727272";
     const user = "2828282828282828282";
-    const env = connectEnv(user, {
-      X_RELAY_ROUTES: JSON.stringify({
-        [manualUser]: [{ relay_token: `tsr_${"P".repeat(43)}`, route_id: crypto.randomUUID() }],
-      }),
-    });
+    const env = connectEnv(user);
     const x = fakeX({ me: user, existing: [{ event_type: "post.reply.create" }] });
-    await store(env).recordSubscriptions(manualUser, ["900"]);
+    await issuePairingCode(store(env), {
+      recipient: active,
+      managementHash: "a".repeat(64),
+      eventTypes: ["reply"],
+    });
+    await store(env).recordSubscriptions(active, ["900"]);
     await store(env).recordSubscriptions(user, ["100"]);
-    // Fix the start position at the first recorded account, which has a manual destination.
     vi.spyOn(Math, "random").mockReturnValue(0);
     await cleanupWorkerSubscriptions(env, store(env), x.deps, 1);
     vi.restoreAllMocks();
     expect(x.rows.size).toBe(0);
-    expect(await recorded(env, manualUser)).toEqual(["900"]);
+    expect(await recorded(env, active)).toEqual(["900"]);
   });
 
   test("finishes one connection for an account at a time", async () => {
@@ -1154,34 +1138,19 @@ describe("keeping Worker subscriptions in step with connections", () => {
     expect((await backoff())?.next).toBeLessThan(Date.now() + 15 * 60_000);
   });
 
-  test("skips cleanup when the manual routes setting is broken", async () => {
-    const user = "3333333333333333334";
-    const env = connectEnv(user, { X_RELAY_ROUTES: "{" });
-    const x = fakeX({ me: user, existing: [{ event_type: "post.reply.create" }] });
-    await store(env).recordSubscriptions(user, ["100"]);
-    await cleanupWorkerSubscriptions(env, store(env), x.deps);
-    expect(x.calls).toHaveLength(0);
-    expect(await recorded(env, user)).toEqual(["100"]);
-  });
-
-  test("does not issue an owner's code while cleanup is removing the account's subscriptions", async () => {
+  test("does not issue a pairing code while cleanup is removing the account's subscriptions", async () => {
     const user = "3434343434343434343";
     const env = connectEnv(user);
-    const x = fakeX({ me: user });
     const issue = () =>
-      handle(
-        new Request("https://worker.test/v1/pairing/codes", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${admin}` },
-          body: JSON.stringify({ x_user_id: user }),
-        }),
-        env,
-        x.deps,
-      );
+      issuePairingCode(store(env), {
+        recipient: user,
+        managementHash: "a".repeat(64),
+        eventTypes: ["reply"],
+      });
     expect(await store(env).beginRelease(user, Date.now() + 60_000)).toBeDefined();
-    expect((await issue()).status).toBe(429);
+    expect(await issue()).toBeUndefined();
     await store(env).endRelease(user, { failed: false });
-    expect((await issue()).status).toBe(201);
+    expect(await issue()).toBeDefined();
   });
 
   test("does not push out a login that came back from X while a stranger keeps starting logins", async () => {

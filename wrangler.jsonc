@@ -33,7 +33,7 @@
     "X_OAUTH2_CLIENT_ID": "",
     // Comma-separated numeric X user IDs allowed to connect via X login.
     "ALLOWED_X_USER_IDS": ""
-    // Omit X_USER_ID and X_WEBHOOK_ID because the deployment form requires every variable (#59).
+    // Omit X_WEBHOOK_ID because the deployment form requires every variable (#59).
   },
   // SQLite-backed Durable Object for paired device destinations.
   "durable_objects": {

@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { discardBody, readBody } from "./body";
-import { ConfigError, xRelayTargets } from "./config";
 import type { X_NOTIFICATION_TYPES } from "./normalize";
 import type { pairingStore } from "./pairing-store";
 import type { RelayDeps } from "./relay";
@@ -266,9 +265,8 @@ export async function ensureSubscriptions(options: {
     }
     return true;
   } catch {
-    // Roll back using the user's token that created the subscriptions. App-only deletion remains
-    // unverified. Ignore the creation deadline during rollback and extend the processing marker
-    // while deleting. Duplicate deletes by cleanup are harmless.
+    // Roll back with the same user token used for creation. Ignore the creation deadline and
+    // extend the processing marker while deleting. Duplicate deletes by cleanup are harmless.
     // Skip rollback if the marker has expired. Another connection could be using these
     // subscriptions already. Their IDs remain recorded for cleanup when unused.
     const extended = await options
@@ -310,8 +308,8 @@ export async function deleteSubscriptions(
 export const cleanupBudget = 4 * 60_000;
 
 /**
- * Delete this Worker's subscriptions when an account has no paired routes, valid codes, pending
- * verified connections, or manual destinations. Reconcile any creation attempts against tagged
+ * Delete this Worker's subscriptions when an account has no paired routes, valid codes, or pending
+ * verified connections. Reconcile any creation attempts against tagged
  * subscriptions first. Forget only confirmed deletions and retry the rest during scheduled cleanup.
  * Stop sending requests after `budget`. Block connections to this account for one extra minute.
  */
@@ -324,7 +322,6 @@ export async function releaseWorkerSubscriptions(
 ): Promise<void> {
   const bearer = env.X_APP_BEARER_TOKEN ?? "";
   if (bearer.length === 0) return;
-  if (xRelayTargets(env, true).some((target) => target.recipient === recipient)) return;
   const release = await store.beginRelease(recipient, Date.now() + budget + 60_000);
   if (release === undefined) return;
   const deadline = Date.now() + budget;
@@ -383,20 +380,7 @@ export async function cleanupWorkerSubscriptions(
   deps: RelayDeps,
   limit = 3,
 ): Promise<void> {
-  // Exclude accounts with manual destinations before counting the batch. If invalid settings
-  // prevent reading manual destinations, skip cleanup because we cannot tell which subscriptions
-  // are safe to delete.
-  let manual: Set<string>;
-  try {
-    manual = new Set(xRelayTargets(env, true).map((target) => target.recipient));
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    console.error(JSON.stringify({ event: "invalid_configuration", setting: error.setting }));
-    return;
-  }
-  const recipients = (await store.cleanupCandidates()).filter(
-    (recipient) => !manual.has(recipient),
-  );
+  const recipients = await store.cleanupCandidates();
   const start = recipients.length === 0 ? 0 : Math.floor(Math.random() * recipients.length);
   // Share a deadline across the run to avoid overlapping the next run in five minutes.
   const runDeadline = Date.now() + cleanupBudget;

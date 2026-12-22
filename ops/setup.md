@@ -2,8 +2,6 @@
 
 See [Connect Tweetbox to your Worker](production-setup.md) for initial setup, selecting notification types, adding devices, and disconnecting. See [Deploy to Cloudflare](../README.md#use-the-deploy-to-cloudflare-button) for deployment and the [operations guide](README.md) for monitoring. Development builds follow the same pairing procedure. Match `RELAY_URL` to the relay where the build registered the device.
 
-We retired the CLI that stored user OAuth tokens locally, the CLI for time-limited and ongoing subscriptions, and manual issuance of pairing codes. The [initial setup CLI verification record](../docs/verification/2026-11-05-user-setup-cli.md) preserves historical test results. Do not direct current users to those commands.
-
 ## Rotate keys or remove the integration
 
 - Rotate the relay credential from the app. The old credential becomes invalid immediately. Check the update result for each connected Worker and verify notifications on every device.
@@ -31,7 +29,7 @@ Before rolling back to a version without preview support, apply `ENABLE_X_NOTIFI
 
 For follow notifications, the Worker passes a valid follower @username to the relay and APNs regardless of preview settings or account visibility. To display names and profile photos, deploy the [compatible relay (notification-service #119)](https://github.com/twitter-studio/notification-service/issues/119) first. Then update the Worker and set `ENABLE_X_NOTIFICATION_PREVIEW="true"`. Disabling previews strips display names and images even from notifications already waiting in the Worker's queue. Follow notifications use only webhook data. The Worker performs no additional lookups even when `X_PREVIEW_BEARER_TOKEN` is set.
 
-When you receive a follow notification, verify that the available display name and image match the @username in the body. Visibility restrictions leave only the @username. If the username also cannot be verified, expect generic text. On a relay 422, the Worker retries with the same event ID, first omitting the name and image. On another 422, it also omits the @username. Drain pending and delayed follow jobs on both the user's Worker and the operator's API before rolling back.
+When you receive a follow notification, verify that the available display name and image match the @username in the body. Visibility restrictions leave only the @username. If the username also cannot be verified, expect generic text. A relay 422 discards the notification. Keep the relay compatible with all follower fields sent by active Workers. Drain pending and delayed follow jobs on both the user's Worker and the operator's API before rolling back.
 
 If a preview falls back to generic text, check `x_preview_lookup` in the Worker logs for lookup results and HTTP status. Never log the user ID, URL, body, or credentials used in the lookup. If no lookup log appears, check preview settings, the lookup secret, and whether the event contains text. When expanded author data suffices to generate a preview, there is no lookup log.
 

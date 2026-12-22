@@ -26,11 +26,13 @@ Section 6 of the v1.1 design in notification-docs calls for a Worker users deplo
 
 ### Mock event format and normalization
 
-- We defined `{"events":[{"id":"…","kind":"mention","post_id":"…","created_at":"2026-11-04T09:00:00+09:00"}]}` for testing in this repository. X-001 will define the X event format.
+- Use `{"events":[{"id":"test-1","kind":"mention","route_id":"12345678-1234-4234-8234-123456789abc","post_id":"42","created_at":"2026-11-04T09:00:00+09:00"}]}` for testing. See [ADR-0002](0002-x-activity-webhook.md) for X events.
   - `id` contains 1 to 100 characters matching `[A-Za-z0-9._:-]`. `kind` comes from the relay allowlist (`mention`, `reply`, `quote`, `retweet`, `like`, `follow`). `post_id` contains at most 19 decimal digits. `created_at` uses RFC 3339 with a time zone offset.
-  - Accept up to 20 events per request. Return 422 for extra keys.
+  - Each event requires a `route_id` UUID identifying the account on the destination device. The relay credential selects the destination device.
+  - Accept up to 20 events per request. Reject the entire request with 422 for a missing or invalid UUID or any extra keys.
 - Convert each event into the relay format.
   - Set `event_id` to `mock:<id>` to avoid collisions with X event IDs.
+  - Forward each signed `route_id` in lowercase, including for follows.
   - Set `occurred_at` to the event time in UTC with a trailing Z.
 - Count and return the following cases without forwarding them.
   - Events older than one day. The relay API keeps acceptance records for seven days and rejects older events. The sender must finish delivery within one day.
@@ -39,7 +41,7 @@ Section 6 of the v1.1 design in notification-docs calls for a Worker users deplo
 
 ### Delivery to the relay API
 
-- Send only to `/v1/notifications` at the configured `RELAY_URL`, an HTTPS origin without a path, query, or credentials. Requests cannot override it. Use the secret `RELAY_TOKEN`, which must have the `tsr_` prefix. On malformed configuration, return 500 and log only the setting's name, never its value.
+- Send only to `/v1/notifications` at the configured `RELAY_URL`, an HTTPS origin without a path, query, or credentials. Requests cannot override it. Use the secret `RELAY_TOKEN` only for mock delivery. It must have the `tsr_` prefix. On malformed configuration, return 500 and log only the setting's name, never its value.
   - Do not pin the host yet. The “validated operator API host” requirement in section 6 does not currently include a host allowlist. The operator's API URL remains undecided pending owner approval for deployment. Tell users in the README to copy the URL shown in the app and warn that a different URL receives the credential. Once the URL is known, consider making it the example configuration's default.
 - Disable redirect following (`redirect: "manual"`) to prevent misconfiguration from sending events elsewhere. Redirects, 404, or 405 indicate a destination other than the relay. Stop sending and log an error.
 - Allow 70 seconds per attempt. This exceeds the relay's 60-second device delivery timeout. Timing out first could produce a 409 on retry.

@@ -1,16 +1,14 @@
 import { z } from "zod";
 import { readBody } from "./body";
-import { NotificationTypes, RelayRouteID, RelayToken, relayEndpoint } from "./config";
-import { sourceKey } from "./connect";
+import { NotificationTypes, RelayToken, relayEndpoint } from "./config";
+import { hex as hash, sourceKey } from "./connect";
 import { connectConfig } from "./connect-config";
 import { DmPreviewKey } from "./dm-preview";
-import type { X_NOTIFICATION_TYPES } from "./normalize";
+import { RelayRouteID } from "./normalize";
 import { pairingStore } from "./pairing-store";
 import { type RelayDeps, sendToRelay } from "./relay";
 import { XUserID } from "./x-activity";
 import { releaseWorkerSubscriptions } from "./x-subscriptions";
-
-type X_NOTIFICATION_TYPE = (typeof X_NOTIFICATION_TYPES)[number];
 
 const Account = z.strictObject({ x_user_id: XUserID });
 const Connection = Account.extend({
@@ -41,21 +39,10 @@ function response(status: number, data?: unknown) {
     : Response.json(data, { status, headers });
 }
 
-function randomCode(): string {
-  return `tpc_${btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "")}`;
-}
-
 const encoder = new TextEncoder();
 
 function hex(value: ArrayBuffer) {
   return Array.from(new Uint8Array(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function hash(value: string) {
-  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
 }
 
 /**
@@ -63,27 +50,6 @@ async function hash(value: string) {
  * cleanup handles the rest.
  */
 const releaseInRequest = 20_000;
-
-/**
- * Issue a single-use account pairing code valid for ten minutes via an admin token or X login
- * (/connect). Reissuing a code for an account invalidates the previous one. For X login, only
- * reissuing from the same app invalidates the prior code.
- */
-export async function issuePairingCode(
-  store: NonNullable<ReturnType<typeof pairingStore>>,
-  recipient: string,
-  binding?: { managementHash: string; eventTypes: X_NOTIFICATION_TYPE[] },
-): Promise<{ code: string; expires: number } | undefined> {
-  const code = randomCode();
-  const expires = Date.now() + 10 * 60_000;
-  const [lookup, proofKey] = await Promise.all([
-    hash(code),
-    hash(`tweetbox-pairing-proof-key-v1\n${code}`),
-  ]);
-  if (!(await store.issue({ recipient, hash: lookup, proofKey, expires, ...binding })))
-    return undefined;
-  return { code, expires };
-}
 
 export async function limitPairingRequest(
   request: Request,
@@ -125,10 +91,14 @@ export async function handlePairing(
   }
   if (request.method !== "POST") return response(405);
   const auth = request.headers.get("Authorization") ?? "";
-  const issue = path === "/v1/pairing/codes";
   const listing = path === "/v1/pairing/routes";
-  const admin = issue || listing || path === "/v1/pairing/revoke";
+  const admin = listing || path === "/v1/pairing/revoke";
   const challenge = path === "/v1/pairing/challenge";
+  const pairing = path === "/v1/pairing";
+  const settings = path === "/v1/pairing/settings";
+  const disconnect = path === "/v1/pairing/disconnect";
+  if (!admin && !challenge && !pairing && !settings && !disconnect && path !== "/v1/pairing/test")
+    return response(404);
   if (
     !challenge &&
     (admin
@@ -182,13 +152,6 @@ export async function handlePairing(
     if (!z.strictObject({}).safeParse(json).success) return response(422);
     return response(200, { routes: await store.list() });
   }
-  if (issue) {
-    const parsed = Account.safeParse(json);
-    if (!parsed.success) return response(422);
-    const issued = await issuePairingCode(store, parsed.data.x_user_id);
-    if (!issued) return response(429);
-    return response(201, { code: issued.code, expires_at: new Date(issued.expires).toISOString() });
-  }
   if (admin) {
     const parsed = Route.safeParse(json);
     if (!parsed.success) return response(422);
@@ -200,7 +163,7 @@ export async function handlePairing(
     return response(204);
   }
   const managementHash = await hash(auth.slice(7));
-  if (path === "/v1/pairing") {
+  if (pairing) {
     const parsed = Connection.safeParse(json);
     if (!parsed.success) return response(422);
     const { x_user_id, route_id, relay_token, code } = parsed.data;
@@ -212,7 +175,7 @@ export async function handlePairing(
     });
     return response(result === "connected" ? 204 : result === "invalid" ? 401 : 409);
   }
-  if (path === "/v1/pairing/settings") {
+  if (settings) {
     const parsed = Settings.safeParse(json);
     if (!parsed.success) return response(422);
     const { route_id, event_types, dm_preview_key, relay_token } = parsed.data;
@@ -227,7 +190,7 @@ export async function handlePairing(
   }
   const parsed = Route.safeParse(json);
   if (!parsed.success) return response(422);
-  if (path === "/v1/pairing/disconnect") {
+  if (disconnect) {
     const released = await store.disconnect(parsed.data.route_id, managementHash);
     // Complete disconnection even if deleting subscriptions fails. Retain the IDs for scheduled
     // cleanup.
@@ -237,7 +200,6 @@ export async function handlePairing(
       );
     return response(204);
   }
-  if (path !== "/v1/pairing/test") return response(404);
   const result = await store.reserveTest(parsed.data.route_id, managementHash);
   if (result.kind !== "ready") return response(result.kind === "limited" ? 429 : 404);
   const { route } = result;

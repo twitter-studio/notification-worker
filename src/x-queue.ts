@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { isEnabled, type RelayConfig, RelayRouteID, type XRelayTarget } from "./config";
+import { isEnabled, type RelayConfig, type XRelayTarget } from "./config";
 import { dmPreviewKeyID, SealedDmPreview } from "./dm-preview";
-import { CLOCK_SKEW_MS, MAX_EVENT_AGE_MS, X_NOTIFICATION_TYPES } from "./normalize";
+import { CLOCK_SKEW_MS, MAX_EVENT_AGE_MS, RelayRouteID, X_NOTIFICATION_TYPES } from "./normalize";
 import { deliveryTargets } from "./pairing-store";
 import { type RelayDeps, sendToRelay } from "./relay";
 import { recordObservation } from "./telemetry";
@@ -22,7 +22,7 @@ export const XJobSchema = z
           .regex(/^[1-9][0-9]{0,18}$/)
           .optional(),
         occurred_at: z.iso.datetime(),
-        route_id: RelayRouteID.optional(),
+        route_id: RelayRouteID,
         preview: XNotificationPreview.optional(),
         follower_username: PreviewHandle.optional(),
         follower_name: PreviewName.optional(),
@@ -34,7 +34,6 @@ export const XJobSchema = z
           type,
           post_id,
           preview,
-          route_id,
           dm_preview,
           follower_username,
           follower_name,
@@ -42,7 +41,6 @@ export const XJobSchema = z
         }) =>
           (type === "follow" || type === "dm") === (post_id === undefined) &&
           (preview === undefined || (type !== "follow" && type !== "dm")) &&
-          (type !== "dm" || route_id !== undefined) &&
           (dm_preview === undefined || type === "dm") &&
           (follower_username === undefined
             ? follower_name === undefined && follower_image === undefined
@@ -81,11 +79,15 @@ export async function xEventID(
 export async function relayBinding(
   config: RelayConfig,
   recipient: string,
-  routeID?: string,
+  routeID: string,
 ): Promise<string> {
-  const prefix = routeID === undefined ? "twitter-studio/x-relay/v1" : "twitter-studio/x-relay/v2";
-  const fields = [prefix, recipient, config.endpoint.href, config.token];
-  if (routeID !== undefined) fields.push(routeID);
+  const fields = [
+    "twitter-studio/x-relay/v2",
+    recipient,
+    config.endpoint.href,
+    config.token,
+    routeID,
+  ];
   return encode(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fields.join("\n"))));
 }
 
@@ -93,17 +95,10 @@ type QueueMessage = Pick<Message, "body" | "attempts" | "ack" | "retry">;
 
 async function targetForJob(env: Env, job: XJob): Promise<XRelayTarget | undefined> {
   const routeID = job.event.route_id;
-  let match: XRelayTarget | undefined;
-  for (const target of await deliveryTargets(env)) {
-    if (routeID !== undefined && target.routeID !== routeID) continue;
-    // Deliver legacy jobs only through existing destinations matching the account, route, and
-    // credential.
-    if ((await relayBinding(target.config, target.recipient, routeID)) !== job.relay_binding)
-      continue;
-    if (match !== undefined) return undefined;
-    match = target;
-  }
-  return match?.eventTypes.includes(job.event.type) ? match : undefined;
+  const target = (await deliveryTargets(env)).find((item) => item.routeID === routeID);
+  if (!target?.eventTypes.includes(job.event.type)) return undefined;
+  const binding = await relayBinding(target.config, target.recipient, routeID);
+  return binding === job.relay_binding ? target : undefined;
 }
 
 export async function handleXQueue(
@@ -144,7 +139,6 @@ export async function handleXQueue(
         parsed.data.dm_preview_key_id === (await dmPreviewKeyID(target.dmPreviewKey))
           ? { dm_preview }
           : {}),
-        ...(target.routeID === undefined ? {} : { route_id: target.routeID }),
       };
       const outcome = await sendToRelay(target.config, event, deps);
       recordObservation({ kind: "delivery", type: parsed.data.event.type, outcome: outcome.kind });

@@ -1,17 +1,20 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, expect, test, vi } from "vitest";
-import { PairingStore } from "../src/pairing-store";
+import { PairingStore, type StoredRoute } from "../src/pairing-store";
 import { type Authorization, refreshAuthorization } from "../src/x-oauth";
-import { testEnv } from "./helpers";
+import { storedDevice, testEnv } from "./helpers";
 
-const user = "1111111111111111111";
+const user = storedDevice.recipient;
+const storedRoute: StoredRoute = {
+  ...storedDevice,
+  routeID: "first",
+  managementHash: "owner",
+};
 const configured = () =>
   testEnv({
     ENABLE_X_ACTIVITY: "true",
     ALLOWED_X_USER_IDS: user,
     X_OAUTH2_CLIENT_ID: "test-client",
-    RELAY_TOKEN: "",
-    X_USER_ID: "",
   });
 const grant = (): Authorization => ({
   refreshToken: "test-old-refresh",
@@ -90,7 +93,7 @@ test("the Durable Object persists rotation once and skips an overlapping run", a
     .spyOn(globalThis, "fetch")
     .mockImplementation(async () => Response.json(reply()));
   await runInDurableObject(stub(), async (_, state) => {
-    state.storage.kv.put("pairing", { codes: [], routes: [{ recipient: user }] });
+    state.storage.kv.put("pairing", { codes: [], routes: [storedRoute] });
     state.storage.kv.put("x_authorizations", { [user]: grant() });
     const store = new PairingStore(state, configured());
     await Promise.all([store.refreshAuthorizations(), store.refreshAuthorizations()]);
@@ -113,7 +116,7 @@ test("the Durable Object removes unused grants without making an X request", asy
 test("the Durable Object backs off on failure and does not retry before the next run", async () => {
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
   await runInDurableObject(stub(), async (_, state) => {
-    state.storage.kv.put("pairing", { codes: [], routes: [{ recipient: user }] });
+    state.storage.kv.put("pairing", { codes: [], routes: [storedRoute] });
     state.storage.kv.put("x_authorizations", { [user]: grant() });
     const store = new PairingStore(state, configured());
     await store.refreshAuthorizations();
@@ -137,7 +140,7 @@ test("an in-flight refresh does not block reads or overwrite a later reconnectio
   await runInDurableObject(stub(), async (_, state) => {
     state.storage.kv.put("pairing", {
       codes: [],
-      routes: [{ recipient: user, eventTypes: ["mention"] }],
+      routes: [{ ...storedRoute, eventTypes: ["mention"] }],
     });
     state.storage.kv.put("x_authorizations", { [user]: grant() });
     const store = new PairingStore(state, configured());
@@ -183,13 +186,7 @@ test.each([
       );
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     await runInDurableObject(stub(), async (_, state) => {
-      const route = {
-        recipient: user,
-        routeID: "first",
-        managementHash: "owner",
-        eventTypes: ["mention", "reply"],
-        dmPreviewKey: "preview",
-      };
+      const route = { ...storedRoute, dmPreviewKey: "preview" };
       state.storage.kv.put("pairing", {
         codes: [],
         routes: [
@@ -248,7 +245,7 @@ test("an unrelated invalid_request keeps the grant and never logs provider detai
   await runInDurableObject(stub(), async (_, state) => {
     state.storage.kv.put("pairing", {
       codes: [],
-      routes: [{ recipient: user, routeID: "first", managementHash: "owner" }],
+      routes: [storedRoute],
     });
     state.storage.kv.put("x_authorizations", { [user]: grant() });
     const store = new PairingStore(state, configured());

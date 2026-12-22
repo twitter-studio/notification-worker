@@ -10,7 +10,7 @@ const read = (name) => experimental_readRawConfig({ config: resolve(root, name) 
  * The deployment form requires every variable, so omit optional variables (#59). Users may add them
  * to wrangler.jsonc in the repository created by the button.
  */
-const optionalVars = ["X_USER_ID", "X_WEBHOOK_ID"];
+const optionalVars = ["X_WEBHOOK_ID"];
 /** Detect CI in a copy where the deployment form may have changed values or enabled endpoints. */
 const copied =
   process.env.GITHUB_REPOSITORY !== undefined &&
@@ -66,12 +66,7 @@ test("the button deploys with endpoints disabled and keeps secrets out of plain-
     assert.equal(read("wrangler.example.jsonc").vars[name], undefined, name);
     if (!copied) assert.equal(button.vars[name], undefined, name);
   }
-  const optional = [
-    "RELAY_TOKEN",
-    "X_RELAY_ROUTES",
-    "MOCK_WEBHOOK_SECRET",
-    "X_PREVIEW_BEARER_TOKEN",
-  ];
+  const optional = ["RELAY_TOKEN", "MOCK_WEBHOOK_SECRET", "X_PREVIEW_BEARER_TOKEN"];
   for (const name of [...secrets, ...optional]) assert.equal(button.vars[name], undefined, name);
   // The button requires every secret in .dev.vars.example, so omit optional secrets.
   for (const name of optional) assert.ok(!secrets.includes(name), name);
