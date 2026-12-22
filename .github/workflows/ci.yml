@@ -37,9 +37,7 @@ jobs:
           rm "$sdk" "$binaryen"
           echo "/opt/binaryen-version_134.a/bin" >> "$GITHUB_PATH"
       - name: Build
-        run: |
-          cp -R src/generated /tmp/committed
-          scripts/build-wasm.sh all
+        run: scripts/build-wasm.sh all
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm
@@ -47,8 +45,6 @@ jobs:
             src/generated
             test/generated
           retention-days: 7
-      - name: Check that the committed program matches the source
-        run: diff -r /tmp/committed src/generated
   check:
     needs: wasm
     runs-on: ubuntu-latest
@@ -84,3 +80,6 @@ jobs:
       - run: pnpm test
       # Run dry builds only. CI receives no Cloudflare credentials.
       - run: pnpm build
+      # The download above replaced the committed files with the ones built from source.
+      - name: Check that the committed program matches the source
+        run: git diff --exit-code --stat -- src/generated

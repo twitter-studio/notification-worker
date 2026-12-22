@@ -11,7 +11,7 @@ The owner wants this Worker in Swift, the language of Tweetbox, on top of [swift
 `Sources/NotificationCore` holds all behavior. `src/swift.ts` starts the module once per isolate and forwards `fetch`, `queue`, `scheduled`, and Durable Object events.
 
 - Keep the Durable Object class `PairingStore`, its migration tag, its object name, its storage keys, and the format of queued jobs. The Worker calls the object with `fetch` instead of RPC because the library has no RPC support.
-- Commit the compiled program in `src/generated/`. The Deploy to Cloudflare button builds in an image without Swift. CI rebuilds the program with pinned tools and rejects a mismatch, so reviewers do not have to trust a binary.
+- Commit the compiled program in `src/generated/`. The Deploy to Cloudflare button builds in an image without Swift. CI rebuilds the program on Linux with pinned tools and rejects a mismatch, so reviewers do not have to trust a binary. Contributors commit the files from that job because the macOS toolchain uses a different Clang.
 - Test through a second program, `TestHarness`, that contains the same code and extra entry points. It is not committed or deployed.
 
 ## Differences from the TypeScript version
