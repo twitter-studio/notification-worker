@@ -767,12 +767,12 @@ describe("normalization and retries for allowed events", () => {
   });
   it("logs an uncaught error without its message", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const fetch = async () => {
+    const targets = async () => {
       throw new Error(canary);
     };
     const environment = {
       ...env(),
-      PAIRING_ROUTES: { getByName: () => ({ fetch }) } as unknown as NonNullable<
+      PAIRING_ROUTES: { getByName: () => ({ targets }) } as unknown as NonNullable<
         Env["PAIRING_ROUTES"]
       >,
     };
