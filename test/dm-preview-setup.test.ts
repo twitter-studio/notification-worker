@@ -1,10 +1,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
-import { handle } from "../src/app";
-import { hex } from "../src/connect";
-import { pairingStore } from "../src/pairing-store";
 import { testEnv } from "./helpers";
+import { dmPreviewGrants, handle, hex, pairingStore } from "./support/swift";
 
 const owner = "1111111111111111111";
 const peer = "2222222222222222222";
@@ -15,12 +13,9 @@ const enc = new TextEncoder();
 
 afterEach(async () => {
   const store = pairingStore(testEnv({ PAIRING_ADMIN_TOKEN: `tpa_${"A".repeat(43)}` }));
-  if (store)
-    await runInDurableObject(store, (instance, ctx) => {
-      // Connection login grants live in memory rather than persistent storage.
-      (instance as unknown as { dmPreviewGrants: Map<string, unknown> }).dmPreviewGrants.clear();
-      return ctx.storage.deleteAll();
-    });
+  // Connection login grants live in memory rather than persistent storage.
+  if (store) await dmPreviewGrants(store, {});
+  if (store) await runInDurableObject(store, (_, ctx) => ctx.storage.deleteAll());
 });
 
 async function fixture() {
@@ -350,15 +345,12 @@ describe("DM message preview setup", () => {
       codeHash: f.pairedCode,
     };
     // All 16 grants have been transferred and are awaiting /finish.
-    await runInDurableObject(f.store, (instance) => {
-      const grants = (instance as unknown as { dmPreviewGrants: Map<string, unknown> })
-        .dmPreviewGrants;
-      for (let index = 0; index < 16; index += 1) grants.set(`request\n${index}`, grant);
-    });
+    await dmPreviewGrants(
+      f.store,
+      Object.fromEntries(Array.from({ length: 16 }, (_, index) => [`request\n${index}`, grant])),
+    );
     await f.store.holdDMPreviewGrant(f.hash, owner, grant);
-    const keys = await runInDurableObject(f.store, (instance) => [
-      ...(instance as unknown as { dmPreviewGrants: Map<string, unknown> }).dmPreviewGrants.keys(),
-    ]);
+    const keys = await dmPreviewGrants(f.store);
     expect(keys).toHaveLength(16);
     expect(keys.every((key) => key.startsWith("request\n"))).toBe(true);
     expect((await f.api("start", { ...f.body, use_connect_login: true })).status).toBe(410);
@@ -562,7 +554,9 @@ describe("DM message preview setup", () => {
     await runInDurableObject(f.store, async (_instance, ctx) => {
       await ctx.storage.put("dm_previews", [{ state: "expired", expires: 0 }]);
     });
-    await runInDurableObject(f.store, (instance) => instance.alarm());
+    await runInDurableObject(f.store, (instance) =>
+      (instance as unknown as DurableObject).alarm?.(),
+    );
     expect(
       await runInDurableObject(f.store, (_instance, ctx) => ctx.storage.get("dm_previews")),
     ).toEqual([]);

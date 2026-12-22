@@ -1,15 +1,16 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { handle } from "../src/app";
-import { issuePairingCode } from "../src/connect";
+import { fakeRelay, storedDevice, testEnv } from "./helpers";
 import {
   applyRouteChanges,
   deliveryTargets,
+  handle,
+  handleXQueue,
+  issuePairingCode,
   pairingStore,
+  relayBinding,
   type StoredRoute,
-} from "../src/pairing-store";
-import { handleXQueue, relayBinding } from "../src/x-queue";
-import { fakeRelay, storedDevice, testEnv } from "./helpers";
+} from "./support/swift";
 
 const admin = `tpa_${"A".repeat(43)}`;
 const manager = `tpm_${"B".repeat(43)}`;
@@ -27,7 +28,7 @@ const hash = async (value: string) =>
 async function issue(env: Env, recipient: string, management: string) {
   const store = pairingStore(env);
   if (!store) throw new Error("Missing store");
-  const code = await issuePairingCode(store, {
+  const code = await issuePairingCode(env, {
     recipient,
     managementHash: await hash(management),
     eventTypes: ["mention", "reply"],
@@ -505,39 +506,43 @@ test("settings writes are limited per route, but reads, unchanged writes, and na
 
 describe("applyRouteChanges", () => {
   const route = storedDevice;
-  test("refuses DM preview keys in use by another paired device", () => {
+  test("refuses DM preview keys in use by another paired device", async () => {
     const dmPreviewKey = `${"K".repeat(42)}A`;
     const other = { ...route, routeID: crypto.randomUUID(), recipient: otherUser, dmPreviewKey };
-    expect(applyRouteChanges(route, [other], { dmPreviewKey }, 0)).toEqual({ kind: "conflict" });
+    expect(await applyRouteChanges(route, [other], { dmPreviewKey }, 0)).toEqual({
+      kind: "conflict",
+    });
   });
 
-  test("refuses a duplicate relay credential only within the same account", () => {
+  test("refuses a duplicate relay credential only within the same account", async () => {
     const token = `tsr_${"M".repeat(43)}`;
     const other = { ...route, routeID: crypto.randomUUID(), token };
-    expect(applyRouteChanges(route, [other], { token }, 0)).toEqual({ kind: "conflict" });
-    expect(applyRouteChanges(route, [{ ...other, recipient: otherUser }], { token }, 0).kind).toBe(
-      "changed",
-    );
+    expect(await applyRouteChanges(route, [other], { token }, 0)).toEqual({ kind: "conflict" });
+    expect(
+      (await applyRouteChanges(route, [{ ...other, recipient: otherUser }], { token }, 0)).kind,
+    ).toBe("changed");
   });
 
-  test("counts writes in a ten-minute window and starts again after it closes", () => {
+  test("counts writes in a ten-minute window and starts again after it closes", async () => {
     const limited: StoredRoute = { ...route, settingsWrites: 30, settingsWindowEndsAt: 600_000 };
-    expect(applyRouteChanges(limited, [], { eventTypes: ["like"] }, 599_999)).toEqual({
+    expect(await applyRouteChanges(limited, [], { eventTypes: ["like"] }, 599_999)).toEqual({
       kind: "limited",
     });
-    const reopened = applyRouteChanges(limited, [], { eventTypes: ["like"] }, 600_000);
+    const reopened = await applyRouteChanges(limited, [], { eventTypes: ["like"] }, 600_000);
     expect(reopened).toMatchObject({
       kind: "changed",
       route: { eventTypes: ["like"], settingsWrites: 1, settingsWindowEndsAt: 1_200_000 },
     });
     expect(
-      applyRouteChanges(limited, [], { eventTypes: ["mention"], token: relayToken }, 599_999),
+      await applyRouteChanges(limited, [], { eventTypes: ["mention"], token: relayToken }, 599_999),
     ).toMatchObject({
       kind: "changed",
       route: { settingsWrites: 30, settingsWindowEndsAt: 600_000 },
     });
     const typed: StoredRoute = { ...limited, eventTypes: ["reply", "mention"] };
-    expect(applyRouteChanges(typed, [], { eventTypes: ["reply", "mention", "reply"] }, 0)).toEqual({
+    expect(
+      await applyRouteChanges(typed, [], { eventTypes: ["reply", "mention", "reply"] }, 0),
+    ).toEqual({
       kind: "unchanged",
     });
   });

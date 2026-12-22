@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { type Authorization, refreshAuthorization } from "../src/x-oauth";
 import { testEnv } from "./helpers";
+import { type Authorization, refreshAuthorization } from "./support/swift";
 
 const grant: Authorization = {
   refreshToken: "test-refresh",

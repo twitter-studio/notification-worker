@@ -14,7 +14,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: swift:6.4.4@sha256:59c13ac6d7906b5e6ce9a8c2173c561ff8e21b9a0da3273a4953d880b3c89b1e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Wasm SDK and Binaryen
+        # Download separately because `swift sdk install <URL>` crashes intermittently on Linux.
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends curl
+          sdk="swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz"
+          curl -fsSLO "https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/$sdk"
+          echo "01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734  $sdk" | sha256sum -c
+          swift sdk install "$sdk"
+          binaryen="binaryen-version_134.a-x86_64-linux.tar.gz"
+          curl -fsSLO "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/$binaryen"
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  $binaryen" | sha256sum -c
+          tar -xzf "$binaryen" -C /opt
+          rm "$sdk" "$binaryen"
+          echo "/opt/binaryen-version_134.a/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: scripts/build-wasm.sh all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm
+          path: |
+            src/generated
+            test/generated
+          retention-days: 7
   check:
+    needs: wasm
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -39,8 +71,15 @@ jobs:
           node-version: 26.13.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm
+          path: .
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
       # Run dry builds only. CI receives no Cloudflare credentials.
       - run: pnpm build
+      # The download above replaced the committed files with the ones built from source.
+      - name: Check that the committed program matches the source
+        run: git diff --exit-code --stat -- src/generated

@@ -12,17 +12,19 @@
     "types": "wrangler types --config wrangler.example.jsonc --env-file .dev.vars.example --strict-vars=false",
     "typecheck": "wrangler types --config wrangler.example.jsonc --env-file .dev.vars.example --strict-vars=false --check && tsc -p tsconfig.json && tsc -p test/tsconfig.json",
     "test": "vitest run && node --test test/scripts/*.test.mjs",
+    "wasm": "scripts/build-wasm.sh",
     "build": "wrangler deploy --config wrangler.example.jsonc --dry-run --outdir dist && wrangler deploy --config wrangler.jsonc --dry-run --outdir dist/button"
   },
   "dependencies": {
-    "zod": "4.6.7"
+    "@bjorn3/browser_wasi_shim": "0.4.2"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@cloudflare/vitest-plugin": "1.13.0",
     "typescript": "7.1.2",
     "vitest": "5.1.2",
-    "wrangler": "4.176.0"
+    "wrangler": "4.176.0",
+    "zod": "4.6.7"
   },
   "cloudflare": {
     "bindings": {

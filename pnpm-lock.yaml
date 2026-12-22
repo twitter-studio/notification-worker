@@ -8,9 +8,9 @@ importers:
 
   .:
     dependencies:
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
+      '@bjorn3/browser_wasi_shim':
+        specifier: 0.4.2
+        version: 0.4.2
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.11
@@ -27,6 +27,9 @@ importers:
       wrangler:
         specifier: 4.176.0
         version: 4.176.0(vitest@5.1.2(vite@8.3.8(esbuild@0.28.2)))
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
 packages:
 
@@ -98,6 +101,9 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
+
+  '@bjorn3/browser_wasi_shim@0.4.2':
+    resolution: {integrity: sha512-/iHkCVUG3VbcbmEHn5iIUpIrh7a7WPiwZ3sHy4HZKZzBdSadwdddYDZAII2zBvQYV0Lfi8naZngPCN7WPHI/hA==}
 
   '@cloudflare/kv-asset-handler@0.5.1':
     resolution: {integrity: sha512-48OysfSW3MkQY1XjkhkpPkgrEkOvgfoyHzA2eyX5wpzFpijC02uWigv3hkNdJdT3C7ybW/U17yYHXeR68pLeww==}
@@ -1341,6 +1347,8 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.11':
     optional: true
+
+  '@bjorn3/browser_wasi_shim@0.4.2': {}
 
   '@cloudflare/kv-asset-handler@0.5.1': {}
 

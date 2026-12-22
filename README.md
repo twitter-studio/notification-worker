@@ -151,11 +151,24 @@ Changing the account owner's ID, destination, or relay credential causes previou
 
 ## Development
 
+The Worker is written in Swift and compiled to WebAssembly ([ADR-0010](docs/adr/0010-swift-wasm.md)). TypeScript only starts the module and forwards events. To deploy, you do not need Swift because `src/generated/` contains the compiled program.
+
+To change `Sources/`, install [Swift 6.4.4](https://www.swift.org/install/), its [Wasm SDK](https://www.swift.org/documentation/articles/wasm-getting-started.html), and [Binaryen 134](https://github.com/WebAssembly/binaryen/releases/tag/version_134).
+
 ```sh
+pnpm wasm tests    # Build the program that the tests run
+pnpm wasm worker   # Build the program to deploy
 pnpm lint
 pnpm typecheck
 pnpm test
-pnpm build   # Dry run only (--dry-run)
+pnpm build         # Dry run only (--dry-run)
+```
+
+Commit the `src/generated/` that CI builds. The macOS toolchain compiles C code with a different Clang, so its output differs by a few bytes and CI rejects it. Push your change, let the `wasm` job finish, and download its files:
+
+```sh
+gh run download <run-id> --name wasm --dir /tmp/wasm
+cp /tmp/wasm/src/generated/* src/generated/
 ```
 
 ## Monitor your Worker

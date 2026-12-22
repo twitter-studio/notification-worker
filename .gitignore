@@ -14,3 +14,7 @@ coverage/
 # (deployment button) and wrangler.example.jsonc (base configuration).
 /wrangler.*.json*
 !/wrangler.example.jsonc
+
+# Swift
+.build/
+/test/generated/

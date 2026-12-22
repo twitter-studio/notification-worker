@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BACKLOG_ALERT_SECONDS, recordObservation, recordQueueState } from "../src/telemetry";
 import { testEnv } from "./helpers";
+import { BACKLOG_ALERT_SECONDS, recordDelivery, recordQueueState } from "./support/swift";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -123,10 +123,10 @@ describe("Worker monitoring without personal data", () => {
     "rejected",
     "retry_later",
     "configuration_or_transport_error",
-  ] as const)("counts alerts and categories for relay outcome %s", (outcome) => {
+  ] as const)("counts alerts and categories for relay outcome %s", async (outcome) => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    recordObservation({ kind: "delivery", type: "reply", outcome });
+    await recordDelivery("reply", outcome);
     const successful = outcome === "accepted" || outcome === "duplicate";
     expect(successful ? info : error).toHaveBeenCalledWith(
       expect.objectContaining({
