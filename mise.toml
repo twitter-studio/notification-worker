@@ -1,5 +1,5 @@
 [tools]
 # Keep in sync with node-version in ci.yml and .node-version (read by Workers Builds for the Deploy
 # to Cloudflare button).
-node = "26.13.0"
+node = "26.15.1"
 pnpm = "11.28.10"
