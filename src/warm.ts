@@ -4,7 +4,7 @@ type Swift = {
   scheduled(event: ScheduledController, env: Env, context: ExecutionContext): Promise<void>;
 };
 type Store = { fetch(request: Request): Promise<Response> };
-type OpenStore = (state: DurableObjectState, env: Env) => Store;
+type OpenStore = (state: DurableObjectState, env: Env) => Promise<Store>;
 
 /** Replaces Request and Response, whose bodies count as I/O and are forbidden while loading. */
 class Message {
@@ -35,6 +35,13 @@ class Message {
 }
 
 class FakeRequest extends Message {
+  /** Swift reads it for every request. */
+  readonly cf = {
+    ...{ colo: "NRT", country: "JP", continent: "AS", timezone: "Asia/Tokyo" },
+    ...{ latitude: "35.0", longitude: "139.0", asn: 1, asOrganization: "a" },
+    ...{ httpProtocol: "HTTP/3", clientAcceptEncoding: "gzip", tlsVersion: "TLSv1.3" },
+  };
+
   constructor(url: string, options: RequestInit = {}) {
     super(url, options.body, options);
   }
@@ -138,7 +145,11 @@ export async function warmUp(swift: Swift, openStore: OpenStore): Promise<void> 
       },
     },
   } as unknown as Env;
-  const store = openStore({ storage: fakeStorage() } as DurableObjectState, env);
+  const state = {
+    storage: fakeStorage(),
+    blockConcurrencyWhile: (prepare: () => Promise<unknown>) => prepare(),
+  } as unknown as DurableObjectState;
+  const store = await openStore(state, env);
   const context = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
   const requests = [
     await signedWebhook(),
@@ -162,7 +173,7 @@ export async function warmUp(swift: Swift, openStore: OpenStore): Promise<void> 
     },
     Request: FakeRequest,
     Response: FakeResponse,
-    AbortSignal: { timeout() {} },
+    AbortSignal: { timeout: () => ({}), any: () => ({}) },
     // JavaScriptKit keeps the function it finds first, so this one must work after the warm-up.
     setTimeout: (...timer: Parameters<typeof setTimeout>) => (isWarming ? 0 : startTimer(...timer)),
     clearTimeout() {},

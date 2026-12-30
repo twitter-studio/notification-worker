@@ -4,7 +4,10 @@ import { addMethods, callingMethods } from "./store-rpc";
 import { warmUp } from "./warm";
 
 type Transaction = (storage: DurableObjectStorage, body: () => unknown) => void;
-type StoreHandlers = { fetch(request: Request): Promise<Response>; alarm(): Promise<void> };
+type StoreHandlers = {
+  fetch(request: Request): Promise<Response>;
+  alarm(info?: AlarmInvocationInfo): Promise<void>;
+};
 type Handlers = {
   fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response>;
   queue(batch: MessageBatch, env: Env, context: ExecutionContext): Promise<void>;
@@ -14,11 +17,12 @@ type Handlers = {
     state: DurableObjectState,
     env: Env,
     transact: Transaction,
-  ): StoreHandlers;
+  ): Promise<StoreHandlers>;
 };
 type Instantiate = (options: { module: WebAssembly.Module; wasi: unknown }) => Promise<unknown>;
 
 declare global {
+  var __swiftRuntime: { version: number };
   var __swiftWorker: Handlers;
 }
 
@@ -71,6 +75,10 @@ export async function swiftWorker(module: WebAssembly.Module, instantiate: Insta
     seed = seed.subarray(length);
     return 0;
   };
+  // The version of `worker.js` in swift-cloudflare-workers that this file replaces. Swift does not start
+  // with another one. Compare the two files before you change it. Unlike `worker.js`, this file does not
+  // end the isolate after a trap.
+  globalThis.__swiftRuntime = { version: 1 };
   await instantiate({ module, wasi: host });
   seed = undefined;
   const swift = globalThis.__swiftWorker;
@@ -87,12 +95,12 @@ export async function swiftWorker(module: WebAssembly.Module, instantiate: Insta
   class PairingStore extends DurableObject<Env> {
     #handlers = swift.durableObject("PairingStore", this.ctx, this.env, transact);
 
-    override fetch(request: Request): Promise<Response> {
-      return this.#handlers.fetch(request);
+    override async fetch(request: Request): Promise<Response> {
+      return (await this.#handlers).fetch(request);
     }
 
-    override alarm(): Promise<void> {
-      return this.#handlers.alarm();
+    override async alarm(info?: AlarmInvocationInfo): Promise<void> {
+      await (await this.#handlers).alarm(info);
     }
   }
   addMethods(PairingStore);
