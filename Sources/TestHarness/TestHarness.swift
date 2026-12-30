@@ -143,7 +143,7 @@ struct TestHarness: Worker {
 final class TestPairingStore: DurableObject {
   private let store: PairingStore
 
-  init(storage: DurableObjectStorage, env: Env) { store = PairingStore(storage: storage, env: env) }
+  init(state: DurableObjectState, env: Env) { store = PairingStore(state: state, env: env) }
 
   func fetch(_ request: Request) async throws -> Response {
     guard request.path == "/test-grants" else { return try await store.fetch(request) }

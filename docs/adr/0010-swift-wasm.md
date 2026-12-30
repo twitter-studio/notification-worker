@@ -4,7 +4,7 @@ Status: Proposed / 2026-12-22
 
 ## Context
 
-The owner wants this Worker in Swift, the language of Tweetbox, on top of [swift-cloudflare-workers](https://github.com/zunda-pixel/swift-cloudflare-workers) and [swift-webcrypto](https://github.com/zunda-pixel/swift-webcrypto). Endpoints, stored data, queued jobs, and settings must stay compatible because users update an existing Worker in place.
+The owner wants this Worker in Swift, the language of Tweetbox, on top of [swift-cloudflare-workers](https://github.com/swift-cloudflare/swift-cloudflare-workers) and [swift-webcrypto](https://github.com/zunda-pixel/swift-webcrypto). Endpoints, stored data, queued jobs, and settings must stay compatible because users update an existing Worker in place.
 
 ## Decision
 
@@ -30,7 +30,7 @@ Building in the Deploy button would need a Swift toolchain in Workers Builds, wh
 
 ## Consequences and outstanding checks
 
-- Embedded Swift support in JavaScriptKit is newer than its last release, so the package follows `main` until the next one.
+- Embedded Swift support in JavaScriptKit was newer than its last release, so the package followed `main` until 0.66.0.
 - A trap in Swift, such as an integer overflow, breaks every later request in that isolate until Cloudflare replaces it. A JavaScript exception affected one request.
 - CodeQL analyzes the TypeScript shim only.
 - CPU time is close to the 10 ms limit of the Workers Free plan. With the warm-up and before the switch to Embedded Swift, 7 of 419 events on Cloudflare used more than 10 ms, and the highest used 18 ms. The TypeScript version exceeded it in 2 of 104 events, up to 16 ms. Most events ran right after a new version was deployed. Cloudflare [tolerates infrequent overruns](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) and stops a Worker that exceeds the limit consistently. The test account appears to be on a paid plan, so behavior on the Free plan is unverified.

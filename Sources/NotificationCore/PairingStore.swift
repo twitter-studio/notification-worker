@@ -26,8 +26,8 @@ package final class PairingStore: DurableObject {
   /// Durable Object is replaced, the app falls back to browser login. In insertion order.
   package var dmPreviewGrants: [(key: String, grant: JSON)] = []
 
-  package init(storage: DurableObjectStorage, env: Env) {
-    self.storage = storage
+  package init(state: DurableObjectState, env: Env) {
+    storage = state.storage
     settings = Settings(env)
   }
 
